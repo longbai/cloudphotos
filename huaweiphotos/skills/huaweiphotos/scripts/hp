@@ -1,0 +1,15 @@
+#!/bin/sh
+# Follow a skill directory symlink back to the repository without changing cwd.
+set -eu
+if [ -n "${HUAWEIPHOTOS_BIN:-}" ]; then
+    exec "$HUAWEIPHOTOS_BIN" "$@"
+fi
+root=$(CDPATH= cd -P "$(dirname "$0")/../../.." && pwd)
+if [ -f "$root/../go.mod" ] && [ -x "$root/huaweiphotos" ] && [ -f "$root/huaweiphotos" ]; then
+    exec "$root/huaweiphotos" "$@"
+fi
+if command -v huaweiphotos >/dev/null 2>&1; then
+    exec huaweiphotos "$@"
+fi
+echo '找不到 huaweiphotos。请在项目根目录构建，或将 HUAWEIPHOTOS_BIN 指向可执行文件。' >&2
+exit 127

@@ -1,0 +1,4 @@
+interface:
+  display_name: "华为云图库"
+  short_description: "按时间、地点和相册查询华为照片与视频，管理本地索引并增量备份"
+  default_prompt: "使用 $huaweiphotos 查看我的图库统计、GPS 扫描进度和已有地点数量。"

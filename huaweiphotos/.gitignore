@@ -1,0 +1,9 @@
+/huaweiphotos
+/huaweiphotos.exe
+.DS_Store
+.huaweicloud*
+session.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.huaweiphotos/
