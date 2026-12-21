@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"bytes"
+	"database/sql"
 	"io"
 	"os"
 	"path/filepath"
@@ -62,9 +63,25 @@ func TestCleanupAndHardlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.Cleanup = true
+	if err := Run(root, path, dest, photos.Filter{UUID: []string{"not-matched"}}, opts, io.Discard, io.Discard); err == nil {
+		t.Fatal("expected filtered cleanup to be rejected")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "a,b.jpg")); err != nil {
+		t.Fatal("filtered cleanup removed exported file:", err)
+	}
+	// Mark the exported file stale via a full unfiltered run after removing the asset from the fixture library.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("DELETE FROM ZASSET")
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, dry := range []bool{true, false} {
 		opts.Dry = dry
-		if err := Run(root, path, dest, photos.Filter{UUID: []string{"not-matched"}}, opts, io.Discard, io.Discard); err != nil {
+		if err := Run(root, path, dest, photos.Filter{}, opts, io.Discard, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(other); err != nil {

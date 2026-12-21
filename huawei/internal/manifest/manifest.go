@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -72,9 +73,10 @@ func Open(dest string, create, readOnly bool) (*Manifest, error) {
 			return nil, err
 		}
 	}
-	dsn := "file:" + p + "?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)"
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(p)}
+	dsn := u.String() + "?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)"
 	if readOnly {
-		dsn = "file:" + p + "?mode=ro&_pragma=busy_timeout(10000)"
+		dsn = u.String() + "?mode=ro&_pragma=busy_timeout(10000)"
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

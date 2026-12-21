@@ -13,6 +13,12 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.next.RoundTrip(r)
 }
 
+func (t transport) CloseIdleConnections() {
+	if c, ok := t.next.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}
+
 // Client preserves the caller's transport and timeout without modifying it.
 func Client(client *http.Client) *http.Client {
 	c := *client

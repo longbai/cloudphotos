@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/planner"
@@ -65,5 +66,31 @@ func TestAllocatorPreservesUnmanagedAndDisambiguates(t *testing.T) {
 	p2, renamed2 := alloc.Take("2025/03/IMG_001.jpg", "asset-b", nil)
 	if !renamed2 || p2 == p1 {
 		t.Fatalf("expected distinct renamed path, got %q", p2)
+	}
+}
+
+func TestTemplateKeyNormalizedAndSanitize(t *testing.T) {
+	r1, err := planner.NewRenderer("{year}/{month}/{day}", "{stem}.{ext}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := planner.NewRenderer("{created.year}/{created.mm}/{created.dd}", "{original_name}.{ext}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1.Key() != r2.Key() {
+		t.Fatalf("expected equivalent templates to share key: %q vs %q", r1.Key(), r2.Key())
+	}
+	if _, err := planner.ParseTemplate(".huaweiphotos/evil"); err == nil {
+		t.Fatal("expected reserved .huaweiphotos directory to be rejected")
+	}
+	got := planner.SanitizeSegment(`bad<>:"|?*name. `)
+	if strings.ContainsAny(got, `<>:"|?*`) || strings.HasSuffix(got, ".") || strings.HasSuffix(got, " ") {
+		t.Fatalf("unexpected sanitized segment: %q", got)
+	}
+	long := strings.Repeat("相册", 100)
+	trunc := planner.SanitizeSegment(long)
+	if len(trunc) > 200 || !utf8.ValidString(trunc) {
+		t.Fatalf("unexpected truncated segment: len=%d valid=%v", len(trunc), utf8.ValidString(trunc))
 	}
 }

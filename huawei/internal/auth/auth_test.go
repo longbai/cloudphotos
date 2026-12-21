@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestPrivateQRPNG(t *testing.T) {
@@ -22,5 +23,15 @@ func TestPrivateQRPNG(t *testing.T) {
 	}
 	if _, err := png.Decode(f); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMaskAccountUTF8(t *testing.T) {
+	cases := []string{"张三丰李四", "用户", "张三丰@example.com", "ab@c.com", "13800138000"}
+	for _, in := range cases {
+		got := MaskAccount(in)
+		if !utf8.ValidString(got) {
+			t.Fatalf("MaskAccount(%q) returned invalid UTF-8: %q", in, got)
+		}
 	}
 }

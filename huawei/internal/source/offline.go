@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -47,7 +48,8 @@ type offline struct {
 	key      string
 	be       backend
 	rangeOK  bool
-	once     sync.Once
+	mu       sync.Mutex
+	ready    bool
 	err      error
 	caps     model.Capabilities
 	albums   []model.Album
@@ -59,7 +61,17 @@ type offline struct {
 func (o *offline) Key() string { return o.key }
 
 func (o *offline) prepare(ctx context.Context) error {
-	o.once.Do(func() { o.err = o.build(ctx) })
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.ready {
+		return o.err
+	}
+	err := o.build(ctx)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	o.err = err
+	o.ready = true
 	return o.err
 }
 

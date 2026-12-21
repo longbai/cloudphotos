@@ -67,13 +67,32 @@ func destination(root, dest string) (string, error) {
 	return dest, nil
 }
 
+func isFullCleanupRun(f photos.Filter, o Options) bool {
+	if o.OnlyNew || o.ForceUpdate || o.SkipOriginal || o.SkipOriginalIfEdited || o.SkipEdited || o.SkipLive || o.SkipRaw || o.SkipBursts {
+		return false
+	}
+	if f.Limit != 0 || f.Edited || f.Live || f.HasLocation || f.MinSize != 0 || f.MaxSize != 0 ||
+		f.Title != "" || f.Description != "" || f.Members != nil ||
+		len(f.Album) > 0 || len(f.Keyword) > 0 || len(f.Person) > 0 || len(f.UUID) > 0 ||
+		len(f.Label) > 0 || len(f.Place) > 0 ||
+		f.Filename != "" || f.From != "" || f.To != "" ||
+		f.Favorite || f.Photos || f.Movies || f.Hidden || f.Missing {
+		return false
+	}
+	a := f.Advanced
+	return a.Rating == nil && !a.Deleted && !a.DeletedOnly && !a.Duplicate &&
+		a.AddedBefore.IsZero() && a.AddedAfter.IsZero() && a.Year == 0 &&
+		a.FromTime == "" && a.ToTime == "" && a.UTI == "" && a.Folder == "" && a.Expression == "" &&
+		a.Pattern == nil && len(a.ExifFields) == 0 && len(a.Flags) == 0 && a.Predicate == nil
+}
+
 func Run(root, path, dest string, filter photos.Filter, o Options, out, log io.Writer) error {
 	if err := o.validate(); err != nil {
 		return err
 	}
 	if o.Cleanup {
-		if filter.Limit != 0 || o.OnlyNew || o.ForceUpdate {
-			return errors.New("cleanup requires a full run without --limit, --only-new or --force-update")
+		if !isFullCleanupRun(filter, o) {
+			return errors.New("cleanup requires an unfiltered full run without --limit, --only-new, --force-update, --skip-* or filter flags")
 		}
 		o.Catalog = true
 		o.Update = true
@@ -262,7 +281,9 @@ func Run(root, path, dest string, filter photos.Filter, o Options, out, log io.W
 		}
 		return nil
 	}
-	if strings.Contains(o.Name+o.Directory, "{place") || strings.Contains(o.Name+o.Directory, "{label") {
+	templates := o.Name + o.Directory + strings.Join(o.Xattrs, "")
+	if strings.Contains(templates, "{place") || strings.Contains(templates, "{label") ||
+		strings.Contains(templates, "{text") || strings.Contains(templates, "{event") || strings.Contains(templates, "{activity") {
 		filter.Search = true
 	}
 	var failures []error

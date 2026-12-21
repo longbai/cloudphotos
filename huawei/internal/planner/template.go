@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -60,9 +61,12 @@ func parse(src string, isPath bool) (*Template, error) {
 		if strings.HasPrefix(src, "/") || strings.HasPrefix(src, "~") {
 			return nil, apperr.Usagef("template %q must be relative", src)
 		}
-		for _, seg := range strings.Split(src, "/") {
+		for i, seg := range strings.Split(src, "/") {
 			if seg == ".." || seg == "." {
 				return nil, apperr.Usagef("template %q must not contain %q segments", src, seg)
+			}
+			if i == 0 && strings.EqualFold(seg, ".huaweiphotos") {
+				return nil, apperr.Usagef("template %q must not write into reserved directory .huaweiphotos", src)
 			}
 		}
 	}
@@ -105,21 +109,33 @@ func parse(src string, isPath bool) (*Template, error) {
 // String returns the template source.
 func (t *Template) String() string { return t.src }
 
+// maxSegmentBytes leaves headroom under the 255-byte filesystem component limit.
+const maxSegmentBytes = 200
+
 // SanitizeSegment makes a value safe to use inside one path segment.
 func SanitizeSegment(v string) string {
 	v = norm.NFC.String(v)
 	var b strings.Builder
 	for _, r := range v {
 		switch {
-		case r == '/' || r == '\\' || r == ':' || r == 0 || unicode.IsControl(r):
+		case r == '/' || r == '\\' || r == ':' || r == '<' || r == '>' || r == '"' || r == '|' || r == '?' || r == '*' || r == 0 || unicode.IsControl(r):
 			b.WriteRune('_')
 		default:
 			b.WriteRune(r)
 		}
 	}
-	s := b.String()
-	if s == "." || s == ".." {
+	s := strings.TrimRight(b.String(), ". ")
+	if s == "" || s == "." || s == ".." {
 		return "_"
+	}
+	if len(s) > maxSegmentBytes {
+		sum := sha256.Sum256([]byte(s))
+		suffix := "_" + hex.EncodeToString(sum[:4])
+		cut := maxSegmentBytes - len(suffix)
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = strings.TrimRight(s[:cut], ". ") + suffix
 	}
 	return s
 }
@@ -291,8 +307,26 @@ func SplitFull(full string) (*Renderer, error) {
 	return NewRenderer(full[:i], full[i+1:])
 }
 
-// Key identifies the template pair for path stickiness.
-func (r *Renderer) Key() string { return r.Dir.src + "\x00" + r.File.src }
+func (t *Template) canonical() string {
+	var b strings.Builder
+	for _, tok := range t.tokens {
+		if !tok.isVar {
+			b.WriteString(tok.lit)
+			continue
+		}
+		b.WriteByte('{')
+		b.WriteString(tok.lit)
+		if tok.hasDefault {
+			b.WriteByte(',')
+			b.WriteString(tok.fallback)
+		}
+		b.WriteByte('}')
+	}
+	return b.String()
+}
+
+// Key identifies the normalized template pair for path stickiness.
+func (r *Renderer) Key() string { return r.Dir.canonical() + "\x00" + r.File.canonical() }
 
 // Render returns a clean relative path for one resource and the template fields that were missing.
 func (r *Renderer) Render(a *model.Asset, res *model.Resource) (string, []string) {

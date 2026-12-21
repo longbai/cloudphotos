@@ -317,13 +317,6 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 				sc.Action, sc.Reason = ActSkip, "no_error"
 			}
 		}
-		if cur != nil && cur.TemplateKey == rkey {
-			sc.RelPath, sc.Existing = cur.RelPath, cur
-			return
-		}
-		if cur != nil {
-			sc.Supersede = cur
-		}
 		var primary *Item
 		for _, it := range ap.Media {
 			if it.Res == ap.Asset.Primary() {
@@ -336,6 +329,14 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 		if primary == nil {
 			sc.Action, sc.Reason = ActSkip, "no_media"
 			return
+		}
+		primaryMoved := primary.Existing != nil && primary.RelPath != primary.Existing.RelPath
+		if cur != nil && cur.TemplateKey == rkey && !primaryMoved {
+			sc.RelPath, sc.Existing = cur.RelPath, cur
+			return
+		}
+		if cur != nil {
+			sc.Supersede = cur
 		}
 		if sc.Action == ActSkip {
 			return

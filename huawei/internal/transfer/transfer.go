@@ -72,7 +72,9 @@ func SafeTarget(dest, rel string, mkdir bool) (string, error) {
 func CommitNoReplace(tmp, final string) error {
 	err := os.Link(tmp, final)
 	if err == nil {
-		return os.Remove(tmp)
+		// The target is committed; a leftover temp file should not report a failed commit.
+		_ = os.Remove(tmp)
+		return nil
 	}
 	if os.IsExist(err) {
 		return ErrExists

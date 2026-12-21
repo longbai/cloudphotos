@@ -10,6 +10,7 @@ import (
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/huawei/internal/transfer"
 )
 
 // ScanResult summarizes a completed scan.
@@ -26,6 +27,11 @@ type ScanResult struct {
 // Scan enumerates src page by page into a staging area and publishes it when complete.
 // On failure the previous snapshot stays active and an exit-code-4 error is returned.
 func (c *Catalog) Scan(ctx context.Context, src source.Source, digest bool, progress func(n int)) (*ScanResult, error) {
+	lock, err := transfer.AcquireLock(c.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("another scan is running on profile %q", c.Profile)
+	}
+	defer lock.Release()
 	caps, err := src.Capabilities(ctx)
 	if err != nil {
 		return nil, apperr.Wrap(apperr.Partial, fmt.Errorf("scan: %w", err))

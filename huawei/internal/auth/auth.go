@@ -59,13 +59,34 @@ func Save(configDir, profile string, s *Session) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	_ = os.Chmod(dir, 0o700)
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
 	p := sessionPath(configDir, profile)
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, ".session-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, p); err != nil {
@@ -138,16 +159,17 @@ func MaskAccount(raw string) string {
 		return "unknown"
 	}
 	if i := strings.IndexByte(raw, '@'); i > 0 {
-		local := raw[:i]
+		local := []rune(raw[:i])
 		if len(local) <= 2 {
-			return local[:1] + "***" + raw[i:]
+			return string(local[:1]) + "***" + raw[i:]
 		}
-		return local[:2] + "***" + raw[i:]
+		return string(local[:2]) + "***" + raw[i:]
 	}
-	if len(raw) <= 4 {
-		return raw[:1] + "***"
+	rs := []rune(raw)
+	if len(rs) <= 4 {
+		return string(rs[:1]) + "***"
 	}
-	return raw[:2] + strings.Repeat("*", len(raw)-4) + raw[len(raw)-2:]
+	return string(rs[:2]) + strings.Repeat("*", len(rs)-4) + string(rs[len(rs)-2:])
 }
 
 // AccountHash returns a stable non-reversible identifier for binding checks.

@@ -114,16 +114,20 @@ func (c *CloudClient) ListAssets(ctx context.Context, cursor string) ([]model.As
 	if len(resp.Files) == 0 || len(resp.Files) > count {
 		return nil, "", fmt.Errorf("unexpected gallery page length at offset %d", offset)
 	}
+	page := make(map[string]string, len(resp.Files))
 	for i, r := range resp.Files {
-		if r.UniqueID == "" || r.AlbumID == "" || l.albums[r.UniqueID] != "" {
+		if r.UniqueID == "" || r.AlbumID == "" || l.albums[r.UniqueID] != "" || page[r.UniqueID] != "" {
 			return nil, "", fmt.Errorf("missing or repeated gallery ID at offset %d", offset+i)
 		}
-		l.albums[r.UniqueID] = r.AlbumID
+		page[r.UniqueID] = r.AlbumID
 		resp.Files[i] = galleryRef{AlbumID: r.AlbumID, UniqueID: r.UniqueID}
 	}
 	files, err := c.details(ctx, resp.Files)
 	if err != nil {
 		return nil, "", err
+	}
+	for id, albumID := range page {
+		l.albums[id] = albumID
 	}
 	out := make([]model.Asset, 0, len(resp.Files))
 	for _, ref := range resp.Files {
@@ -189,7 +193,11 @@ func (c *CloudClient) openRange(ctx context.Context, res model.Resource, offset,
 			return stream, err
 		}
 		if attempt > 0 {
-			return nil, apperr.New(apperr.Login, "%v after refreshing link; verify the cloud session", err)
+			// A rejected CDN link on one object does not prove the session expired.
+			if _, verr := c.VerifySession(ctx); apperr.Code(verr) == apperr.Login {
+				return nil, apperr.New(apperr.Login, "%v after refreshing link; verify the cloud session", err)
+			}
+			return nil, fmt.Errorf("%v after refreshing link", err)
 		}
 	}
 }
@@ -267,6 +275,9 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 	}
 	same := sameOrigin(u)
 	client := *c.gallery
+	// Streaming downloads must not be capped by the JSON API's total Client.Timeout;
+	// Transport timeouts and ctx cancellation bound stalled transfers instead.
+	client.Timeout = 0
 	if !same {
 		if u.Scheme != "https" {
 			return nil, fmt.Errorf("invalid download origin")
@@ -316,7 +327,10 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 			}
 			if _, err := io.CopyN(io.Discard, resp.Body, offset); err != nil {
 				resp.Body.Close()
-				return nil, err
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				return nil, &cloudTempErr{msg: "interrupted while skipping download prefix"}
 			}
 		}
 	case http.StatusPartialContent:

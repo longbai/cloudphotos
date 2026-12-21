@@ -76,7 +76,9 @@ type CloudUser struct {
 // NewCloud creates a Huawei Cloud private API source from a stored session.
 func NewCloud(sess auth.Session, client *http.Client) *CloudClient {
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.ResponseHeaderTimeout = 60 * time.Second
+		client = &http.Client{Timeout: 60 * time.Second, Transport: tr}
 	}
 	if sess.BaseURL == "" {
 		sess.BaseURL = auth.DefaultBaseURL
@@ -141,16 +143,18 @@ func (c *CloudClient) initGallery(ctx context.Context) error {
 	return nil
 }
 
+const maxRetryAfter = 2 * time.Minute
+
 func parseRetryAfter(h string) time.Duration {
 	if h == "" {
 		return 0
 	}
 	if secs, err := strconv.Atoi(strings.TrimSpace(h)); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
+		return min(time.Duration(secs)*time.Second, maxRetryAfter)
 	}
 	if t, err := http.ParseTime(h); err == nil {
 		if d := time.Until(t); d > 0 {
-			return d
+			return min(d, maxRetryAfter)
 		}
 	}
 	return 0

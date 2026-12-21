@@ -3,6 +3,8 @@ package source
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -29,8 +31,14 @@ func NewZip(p string) (Source, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open zip %s: %w", p, err)
 	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(abs))
 	z := &zipBackend{r: r}
-	key := "zip:" + filepath.Base(p) + ":" + strconv.FormatInt(fi.Size(), 10)
+	key := "zip:" + filepath.Base(p) + ":" + strconv.FormatInt(fi.Size(), 10) + ":" + hex.EncodeToString(sum[:6])
 	return &zipSource{offline: offline{key: key, be: z}, z: z}, nil
 }
 

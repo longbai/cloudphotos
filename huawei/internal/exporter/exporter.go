@@ -267,7 +267,10 @@ func (r *runner) recover() error {
 		final := filepath.Join(r.cfg.Dest, filepath.FromSlash(o.RelPath))
 		if _, sha, err := transfer.HashFile(final); err == nil {
 			if sha == o.SHA256 {
-				fi, _ := os.Stat(final)
+				fi, serr := os.Stat(final)
+				if serr != nil {
+					return serr
+				}
 				if err := r.man.Commit(o.ID, o.Size, o.SHA256, fi.ModTime().UnixNano()); err != nil {
 					return err
 				}
@@ -281,7 +284,10 @@ func (r *runner) recover() error {
 		if o.TmpPath != "" {
 			if _, sha, err := transfer.HashFile(o.TmpPath); err == nil && sha == o.SHA256 {
 				if err := transfer.CommitNoReplace(o.TmpPath, final); err == nil {
-					fi, _ := os.Stat(final)
+					fi, serr := os.Stat(final)
+					if serr != nil {
+						return serr
+					}
 					if err := r.man.Commit(o.ID, o.Size, o.SHA256, fi.ModTime().UnixNano()); err != nil {
 						return err
 					}
@@ -340,7 +346,9 @@ var (
 
 func (r *runner) fail(it *planner.Item, role, code, msg string) {
 	r.sum.Failed++
-	_ = r.man.RecordFailure(r.runID, it.Asset.ID, role, it.Kind, code, msg)
+	if err := r.man.RecordFailure(r.runID, it.Asset.ID, role, it.Kind, code, msg); err != nil {
+		r.logf("export: record failure %s (%s %s): %v", it.RelPath, it.Asset.ID, role, err)
+	}
 	var q *string
 	if it.Res != nil {
 		q = sp(it.Res.Quality)
@@ -506,7 +514,11 @@ func (r *runner) check(ctx context.Context, it *planner.Item) error {
 		}
 		_ = os.Remove(tmp)
 	}
-	fi, _ := os.Stat(final)
+	fi, err := os.Stat(final)
+	if err != nil {
+		r.fail(it, it.Res.Role, errCode(err), err.Error())
+		return nil
+	}
 	if err := r.man.Touch(cur.ID, fi.ModTime().UnixNano()); err != nil {
 		return err
 	}
