@@ -123,6 +123,10 @@ func TestThumbFirst(t *testing.T) {
 		}
 		return p
 	}
+	out, _, code, _ := runCLIWithHTTP(t, cfg, client, "thumb", "--local-only", "--json")
+	if code != 4 || len(kinds) != 0 || !strings.Contains(out, "no cached preview") {
+		t.Fatal(code, out, kinds)
+	}
 	p := parse(run("some", "--only-photos", "--json"))
 	if p.Total != 2 || len(p.Items) != 2 || p.Items[0].Cached {
 		t.Fatal("wrong first page")

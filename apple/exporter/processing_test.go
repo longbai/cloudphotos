@@ -2,9 +2,6 @@ package exporter
 
 import (
 	"bytes"
-	"image"
-	"image/jpeg"
-	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,36 +11,31 @@ import (
 	"github.com/longbai/cloudphotos/apple/testlib"
 )
 
-func TestConversion(t *testing.T) {
+func TestExportPreservesBytesAndReports(t *testing.T) {
 	root, db, err := photos.Resolve(testlib.New(t, false))
 	if err != nil {
 		t.Fatal(err)
 	}
 	origin := filepath.Join(root, "originals/A/a.jpeg")
-	f, err := os.Create(origin)
-	if err != nil {
+	original := []byte("opaque media bytes\x00\xff")
+	if err := os.WriteFile(origin, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 640, 320))); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
 	dest := t.TempDir()
 	report := filepath.Join(t.TempDir(), "report.csv")
-	options := Options{Processing: Processing{JPEG: true, Thumbnail: true, Report: report, Touch: true, Quality: 85}}
+	options := Options{Processing: Processing{Report: report, Touch: true}}
 	if err := Run(root, db, dest, photos.Filter{Favorite: true}, options, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(dest, "a,b_thumbnail.jpg"))
+	data, err := os.ReadFile(filepath.Join(dest, "a,b.jpg"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width != 320 || cfg.Height != 160 {
-		t.Fatal(err, cfg)
+	if !bytes.Equal(data, original) {
+		t.Fatal("export changed original bytes")
 	}
 	b, err := os.ReadFile(report)
-	if err != nil || bytes.Count(b, []byte("exported")) != 2 {
+	if err != nil || bytes.Count(b, []byte("exported")) != 1 {
 		t.Fatal(err, string(b))
 	}
 }

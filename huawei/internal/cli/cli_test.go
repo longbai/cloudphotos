@@ -373,3 +373,24 @@ func TestDuplicatesMissingAmbiguousAlbumAndOverlap(t *testing.T) {
 		t.Fatalf("expected 1 missing item, got %d", cnt.Count)
 	}
 }
+
+func TestOriginalOnly(t *testing.T) {
+	cfg, src, dest := t.TempDir(), t.TempDir(), t.TempDir()
+	buildABC(t, src, []string{"alb-cam", "alb-trip"})
+	if _, _, code, err := runCLI(t, cfg, "scan", "--source", src); code != 0 {
+		t.Fatal(err)
+	}
+	if _, _, code, err := runCLI(t, cfg, "export", dest, "--only-photos", "--original-only"); code != 0 {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(dest, "2025", "03")
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
+		t.Fatal(files, err)
+	}
+	for _, id := range []string{"A", "B"} {
+		b, err := os.ReadFile(filepath.Join(dir, id+".jpg"))
+		if err != nil || string(b) != "content-"+id+"-photo" {
+			t.Fatal(err, string(b))
+		}
+	}
+}

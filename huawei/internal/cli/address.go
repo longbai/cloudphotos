@@ -41,7 +41,7 @@ func (a *App) openBook(cmd *cobra.Command, init bool) (*gps2city.Book, error) {
 	}
 	if _, err = os.Stat(path); os.IsNotExist(err) {
 		if !init {
-			return nil, apperr.Usagef("no address database at %s; run 'huawei address init'", path)
+			return nil, apperr.Usagef("no address database at %s; run 'cloudphotos huawei address init'", path)
 		}
 		fmt.Fprintln(a.Err, "Initializing shared address database...", path)
 		if _, err = a.initAddresses(cmd, path); err != nil {

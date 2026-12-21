@@ -24,7 +24,7 @@
 - `auth login` 在验证和保存会话后自动同步。第一次建立完整清单。后续登录检查图库版本与照片、视频计数，均匹配时跳过清单下载。版本缺失、变化或旧数据库首次升级时重新分页核对，按唯一 ID 识别新增项目，保留已消失项目的缺失标记。`scan` 可以主动刷新全量清单。
 - `auth login --skip-scan` 仅登录。`auth login --skip-gps` 和 `scan --skip-gps` 不为定位请求原文件。清单发布后可随时 Ctrl+C 暂停定位扫描，使用 `scan --gps-only` 继续。会话过期时重新登录即可。可另开终端运行 `info` 检查进度。
 - 云端坐标优先。JPEG 检查文件头的 EXIF/TIFF。HEIC/HEIF 先读 16 KiB 文件头，必要时扩展到 128 KiB。解析 `meta/iinf/infe` 找到 Exif 项的 ID，按 `iloc` 指定的偏移和长度分段读取，解析 TIFF 的 GPS 信息。单次请求最多 128 KiB，Exif 总量上限 2 MiB。仍未找到坐标时再兼容检查文件头尾。旧版本只看文件首尾，会漏掉文件中部的 Exif。新版 HEIC/HEIF 使用独立缓存版本，原有有效坐标继续保留。
-- 只补查某段行程可运行 `huawei scan --gps-only --from 2026-10-30 --before 2026-11-02 --gps-workers 2`。起始日包含，结束日不包含，日期取自图库记录。去掉日期限制后继续补查全库。
+- 只补查某段行程可运行 `cloudphotos huawei scan --gps-only --from 2026-10-30 --before 2026-11-02 --gps-workers 2`。起始日包含，结束日不包含，日期取自图库记录。去掉日期限制后继续补查全库。
 - 每项单独提交到当前 Profile 的 SQLite。原始坐标和地址存入 assets，gps_cache 以 SHA-256 为主键依据，缺少摘要时用文件 ID 和版本。成功但未检测到 GPS 的结果也会缓存。没有可靠版本时不跨扫描复用。网络错误不会当作无 GPS 缓存。注销会保留本地索引和坐标，请保护好数据库及包含定位信息的导出文件。
 - `places` 列出已有地点。`query --place 杭州 --details --json` 可查看坐标与地址。`export ~/Pictures/Hangzhou --place 杭州 --update` 按同一条件导出。筛选按已保存地点名称的子串匹配，不需要联网。下载原件需要有效会话。
 - [gps2city](https://github.com/longbai/cloudphotos/tree/main/gps2city) 使用 [AreaCity](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases/tag/2025.251231.260403) 简化边界估算中国行政区，仅在判断边界时把 WGS84 近似转换为 GCJ-02。边界可能有误差。
@@ -63,9 +63,9 @@
 旧版只搜索 ISO 6709 文本，因而漏掉了 13 个视频。本次仅回填已核验的 13 个缺失坐标。复查视频可用以下命令，默认 2 路并发。原件不变。
 
 ```sh
-huawei scan --gps-only --only-movies --gps-workers 2
-huawei query --only-movies --location --count
-huawei query --only-movies --no-location --count
+cloudphotos huawei scan --gps-only --only-movies --gps-workers 2
+cloudphotos huawei query --only-movies --location --count
+cloudphotos huawei query --only-movies --no-location --count
 ```
 
 本次云端补扫时会话过期，已从核验过的临时元数据离线回填 13 项。其余 21 项保留待复查状态，未写入新版的空结果缓存。`--location` 和 `--no-location` 都会排除待复查项，统计时也要查看命令提示中的未知数量。
@@ -87,22 +87,22 @@ go test -tags live ./internal/source -run '^TestLiveVideoGPS$' -count=1 -v
 ## 建议用法
 
 ```sh
-./huawei auth status --verify
-./huawei scan
-./huawei info
-./huawei info --capabilities
-./huawei albums
-./huawei query --only-photos --newest-first --limit 10
-./huawei query --only-movies --count
-./huawei query --duplicate --count
+cloudphotos huawei auth status --verify
+cloudphotos huawei scan
+cloudphotos huawei info
+cloudphotos huawei info --capabilities
+cloudphotos huawei albums
+cloudphotos huawei query --only-photos --newest-first --limit 10
+cloudphotos huawei query --only-movies --count
+cloudphotos huawei query --duplicate --count
 ```
 
 根据相册列表选择 ID，先预览写入计划。以下示例使用环境变量 `ALBUM_ID` 指定相册。
 
 ```sh
-./huawei export ~/Pictures/Huawei --album-id "$ALBUM_ID" --require-original --update --dry-run
-./huawei export ~/Pictures/Huawei --album-id "$ALBUM_ID" --require-original --update
-./huawei verify ~/Pictures/Huawei
+cloudphotos huawei export ~/Pictures/Huawei --album-id "$ALBUM_ID" --require-original --update --dry-run
+cloudphotos huawei export ~/Pictures/Huawei --album-id "$ALBUM_ID" --require-original --update
+cloudphotos huawei verify ~/Pictures/Huawei
 ```
 
 下载前重新比对文件大小和已知摘要。临时链接拒绝访问时重新申请一次。已有部分文件且源版本可确认时，从已有长度发起 Range 请求。若服务端返回完整数据流，跳过已写入前缀。导出提交前检查长度和可用的云端 SHA-256。后续 `verify` 仅使用本地备份及清单。
@@ -130,6 +130,6 @@ go test -tags live ./internal/cli -run '^TestLiveGalleryExport$' -count=1 -v
 
 ```sh
 export HUAWEIPHOTOS_GPS_WORKERS=2
-./huawei auth login
-./huawei scan --gps-only --gps-workers 2
+cloudphotos huawei auth login
+cloudphotos huawei scan --gps-only --gps-workers 2
 ```

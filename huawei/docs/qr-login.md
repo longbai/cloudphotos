@@ -4,7 +4,7 @@
 
 ## 2026-12-20 纯 Go 实测通过
 
-终端扫码一次，手机确认后登录命令退出码为 0。测试程序复用正式 CLI 的登录逻辑，通过 HTTP Transport 记录脱敏信息。全程未启动浏览器。随后两次独立运行正式客户端 `./huawei auth status --verify --json`，均返回 `logged_in: true`，退出码为 0。当时的 session.json 和 Cookie 副本权限均为 0600。当前版本只保存 `~/.cloudphotos/huawei/session.json`。
+终端扫码一次，手机确认后登录命令退出码为 0。测试程序复用正式 CLI 的登录逻辑，通过 HTTP Transport 记录脱敏信息。全程未启动浏览器。随后两次独立运行正式客户端 `cloudphotos huawei auth status --verify --json`，均返回 `logged_in: true`，退出码为 0。当时的 session.json 和 Cookie 副本权限均为 0600。当前版本只保存 `~/.cloudphotos/huawei/session.json`。
 
 | 阶段 | 请求顺序与结果 |
 | --- | --- |

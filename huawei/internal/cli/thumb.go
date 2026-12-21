@@ -14,25 +14,19 @@ import (
 	"github.com/longbai/cloudphotos/huawei/internal/filters"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/clioutput"
 	"github.com/spf13/cobra"
 )
 
-type thumbItem struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	Taken  string `json:"taken_local,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Cached bool   `json:"cached"`
-	Error  string `json:"error,omitempty"`
-}
+type thumbItem = clioutput.Preview
 
 func (a *App) cmdThumb() *cobra.Command {
 	var opts filters.Options
-	var large bool
+	var large, localOnly bool
 	var offset int
 	cmd := &cobra.Command{Use: "thumb", Aliases: []string{"some", "thumbnail"}, Short: "Browse cached cloud thumbnails or larger previews without fetching originals", Args: cobra.NoArgs}
 	a.addFilterFlags(cmd, &opts)
+	cmd.Flags().BoolVar(&localOnly, "local-only", false, "Read cached previews only, without network access")
 	cmd.Flags().BoolVar(&large, "large", false, "Fetch the 1920-pixel preview for selected IDs")
 	cmd.Flags().IntVar(&offset, "offset", 0, "Skip this many filtered items")
 	cmd.Flags().Lookup("limit").DefValue = "12"
@@ -73,7 +67,7 @@ func (a *App) cmdThumb() *cobra.Command {
 		if large {
 			kind = "large"
 		}
-		items, err := a.previewPage(cmd.Context(), c, b, assets, snap.Scan.ID, kind)
+		items, err := a.previewPage(cmd.Context(), c, b, assets, snap.Scan.ID, kind, localOnly)
 		if err != nil {
 			return err
 		}
@@ -84,7 +78,7 @@ func (a *App) cmdThumb() *cobra.Command {
 			}
 		}
 		if format == "json" {
-			if err = a.writeJSON(map[string]any{"schema_version": model.SchemaVersion, "quality": model.QualityPreview, "size": kind, "offset": offset, "total": total, "count": len(items), "failed": failed, "items": items}); err != nil {
+			if err = a.writeJSON(clioutput.Previews(items, kind, offset, total, failed)); err != nil {
 				return err
 			}
 		} else {
@@ -106,7 +100,7 @@ func (a *App) cmdThumb() *cobra.Command {
 	return cmd
 }
 
-func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Binding, assets []*model.Asset, scan int64, kind string) ([]thumbItem, error) {
+func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Binding, assets []*model.Asset, scan int64, kind string, localOnly bool) ([]thumbItem, error) {
 	cache := filepath.Join(c.Dir, "cache")
 	dir := filepath.Join(c.Dir, "thumbnail")
 	if kind == "large" {
@@ -116,7 +110,7 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 	var pending []int
 	for i, asset := range assets {
 		item := &items[i]
-		*item = thumbItem{ID: asset.ID, Name: asset.Name, Taken: asset.TakenLocal, Type: asset.Type}
+		*item = thumbItem{ID: asset.ID, Name: asset.Name, Taken: asset.TakenLocal, Type: asset.Type, Source: "huawei"}
 		r := asset.Primary()
 		if r == nil || asset.Missing {
 			item.Error = "no current resource"
@@ -138,6 +132,11 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 				item.Cached = true
 				continue
 			}
+		}
+		if localOnly {
+			item.Path = ""
+			item.Error = "no cached preview"
+			continue
 		}
 		pending = append(pending, i)
 	}

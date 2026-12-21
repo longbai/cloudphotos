@@ -73,8 +73,8 @@ func TestNativeReports(t *testing.T) {
 		t.Fatal(got)
 	}
 	got = run("albums", "-s", "--json")
-	var albums struct{ Albums []struct{ Count int } }
-	if json.Unmarshal([]byte(got), &albums) != nil || len(albums.Albums) != 2 || albums.Albums[0].Count != 2 {
+	var albums struct{ Items []struct{ Count int } }
+	if json.Unmarshal([]byte(got), &albums) != nil || len(albums.Items) != 2 || albums.Items[0].Count != 2 {
 		t.Fatal(got)
 	}
 	for _, args := range [][]string{{"query", "--field", "oops"}, {"query", "--from-time", "25:00"}, {"query", "--not-in-album", "--album", "相机"}, {"query", "--uuid-from-file", ids + "missing"}, {"export", t.TempDir(), "--export-by-date", "--directory", "abc"}} {

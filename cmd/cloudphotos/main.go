@@ -1,0 +1,70 @@
+// Command cloudphotos provides one entry point for Apple and Huawei libraries.
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	apple "github.com/longbai/cloudphotos/apple/cli"
+	"github.com/longbai/cloudphotos/huawei"
+	"github.com/spf13/cobra"
+)
+
+func command(out, log io.Writer) *cobra.Command {
+	root := &cobra.Command{
+		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple and Huawei photos",
+		Example:      "  cloudphotos apple query --place 合肥 --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place 合肥 --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only --download-missing",
+		SilenceUsage: true, SilenceErrors: true,
+	}
+	root.SetOut(out)
+	root.SetErr(log)
+	a := &cobra.Command{
+		Use: "apple [command] [flags]", Short: "Read Apple Photos and download iCloud resources",
+		DisableFlagParsing: true,
+		RunE:               func(cmd *cobra.Command, args []string) error { return apple.Run(args, out, log) },
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+			if len(args) > 0 {
+				return nil, cobra.ShellCompDirectiveDefault
+			}
+			return strings.Fields(apple.Commands), cobra.ShellCompDirectiveNoFileComp
+		},
+	}
+	a.SetHelpFunc(func(cmd *cobra.Command, args []string) { _ = apple.Run([]string{"--help"}, out, log) })
+	root.AddCommand(a, huawei.Command(out, log), &cobra.Command{Use: "version", Short: "Print the cloudphotos version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		_, err := fmt.Fprintln(out, "cloudphotos", root.Version)
+		return err
+	}})
+	return root
+}
+
+func run(ctx context.Context, args []string, out, log io.Writer) int {
+	cmd := command(out, log)
+	cmd.SetArgs(args)
+	leaf, err := cmd.ExecuteContextC(ctx)
+	if err == nil {
+		return 0
+	}
+	code, silent := huawei.ExitStatus(err)
+	if !silent {
+		fmt.Fprintln(log, "cloudphotos:", err)
+	}
+	if leaf == cmd {
+		return 2
+	}
+	return code
+}
+
+func main() {
+	ctx := context.Background()
+	if len(os.Args) > 1 && os.Args[1] == "huawei" {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+	}
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}

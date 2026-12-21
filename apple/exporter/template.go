@@ -249,15 +249,6 @@ func (o Options) target(a photos.Asset) (string, error) {
 			stem += o.EditedSuffix
 		}
 	}
-	if o.transform(a) {
-		ext = ".jpg"
-		if o.JPEGExt != "" {
-			ext = "." + o.JPEGExt
-		}
-		if a.Resource == "thumbnail" || a.Resource == "preview" {
-			stem += "_" + a.Resource
-		}
-	}
 	name := stem + ext
 	if stem == "" || !filepath.IsLocal(name) || name == "." || name == ".." || filepath.Base(name) != name || dir != "" && !filepath.IsLocal(dir) {
 		return "", fmt.Errorf("unsafe or empty export path %q / %q", dir, name)

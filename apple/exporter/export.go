@@ -3,7 +3,7 @@ package exporter
 
 import (
 	"bytes"
-
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +18,7 @@ import (
 type Options struct {
 	Reference    func(uuid, dir string) (string, error)
 	Resources    func(uuid string) (map[string]bool, error)
+	JSON         bool
 	UpdateErrors bool
 	Processing
 	Catalog                                                                     bool
@@ -137,7 +138,7 @@ func Run(root, path, dest string, filter photos.Filter, o Options, out, log io.W
 	track := func(rel string, a photos.Asset) error { return journal.track(dst, rel, a, o.Sidecar) }
 	reserved := map[string]bool{}
 	checked := map[string]bool{".": true}
-	count, missing, skipped := 0, 0, 0
+	count, missing, skipped, matched := 0, 0, 0, 0
 	saveOne := func(src *os.Root, source string, a photos.Asset, options Options) error {
 		rel, err := options.target(a)
 		if err != nil {
@@ -245,6 +246,9 @@ func Run(root, path, dest string, filter photos.Filter, o Options, out, log io.W
 			return err
 		}
 		count++
+		if o.JSON {
+			return nil
+		}
 		_, err = fmt.Fprintln(out, filepath.Join(dest, rel))
 		return err
 	}
@@ -266,6 +270,7 @@ func Run(root, path, dest string, filter photos.Filter, o Options, out, log io.W
 		if o.SkipBursts && a.Burst != "" {
 			return nil
 		}
+		matched++
 		var cloud map[string]bool
 		if !o.Dry && o.Resources != nil && (!o.SkipRaw && !a.Movie && a.RawPath == "" && (a.Missing || a.InCloud || a.CloudID != "") || a.Edited && (o.AAE && a.AAEPath == "" || a.Live && !o.SkipLive && !o.SkipEdited && a.EditedLivePath == "")) {
 			cloud, err = o.Resources(a.UUID)
@@ -314,6 +319,21 @@ func Run(root, path, dest string, filter photos.Filter, o Options, out, log io.W
 		}
 		return nil
 	})
+	if o.JSON {
+		written := count
+		if o.Dry {
+			written = 0
+		}
+		failed := len(failures)
+		if err != nil {
+			failed++
+		}
+		summary := map[string]any{"dry_run": o.Dry, "written": written, "missing": missing, "skipped": skipped, "failed": failed,
+			"plan": map[string]int{"assets": matched, "files": count + missing + skipped + failed, "to_write": count}}
+		if e := json.NewEncoder(out).Encode(map[string]any{"schema_version": 1, "dest": dest, "summary": summary}); e != nil {
+			return errors.Join(err, e)
+		}
+	}
 	if err != nil {
 		return err
 	}

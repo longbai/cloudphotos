@@ -120,7 +120,7 @@ func (a *App) openCatalog(create bool) (*catalog.Catalog, error) {
 	}
 	c, err := catalog.Open(dir, a.Profile, create)
 	if errors.Is(err, catalog.ErrNoProfile) {
-		return nil, apperr.New(apperr.Runtime, "profile %q has not been scanned yet; run 'huawei scan' first", a.Profile)
+		return nil, apperr.New(apperr.Runtime, "profile %q has not been scanned yet; run 'cloudphotos huawei scan' first", a.Profile)
 	}
 	return c, err
 }
@@ -142,7 +142,7 @@ func (a *App) loadSnapshot() (*catalog.Catalog, *catalog.Binding, *catalog.Snaps
 	}
 	if snap == nil {
 		c.Close()
-		return nil, nil, nil, apperr.New(apperr.Runtime, "profile %q has no completed scan snapshot yet; run 'huawei scan' first", a.Profile)
+		return nil, nil, nil, apperr.New(apperr.Runtime, "profile %q has no completed scan snapshot yet; run 'cloudphotos huawei scan' first", a.Profile)
 	}
 	return c, b, snap, nil
 }

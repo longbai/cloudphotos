@@ -27,7 +27,7 @@ func (o Filter) matches(a Asset) bool {
 		strings.Contains(strings.ToLower(a.Description), strings.ToLower(o.Description)) && day >= o.From && (o.To == "" || day <= o.To) &&
 		has([]string{a.UUID}, o.UUID) &&
 		strings.Contains(strings.ToLower(a.Filename), strings.ToLower(o.Filename)) &&
-		has(a.Labels, o.Label) && has(a.Places, o.Place) && has(a.Albums, o.Album) && has(a.Keywords, o.Keyword) && has(a.Persons, o.Person)
+		has(a.Labels, o.Label) && hasPlace(a.Places, o.Place) && has(a.Albums, o.Album) && has(a.Keywords, o.Keyword) && has(a.Persons, o.Person)
 }
 
 func has(labels []string, wants []string) bool {
@@ -42,4 +42,16 @@ func has(labels []string, wants []string) bool {
 		}
 	}
 	return false
+}
+
+func hasPlace(names, filters []string) bool {
+	for _, filter := range filters {
+		term := strings.ToLower(filter)
+		for _, name := range names {
+			if strings.Contains(strings.ToLower(name), term) {
+				return true
+			}
+		}
+	}
+	return len(filters) == 0
 }

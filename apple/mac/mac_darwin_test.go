@@ -33,7 +33,6 @@ func TestAutomation(t *testing.T) {
    mediaItems:{byId:(id)=>item},
    albums:{whose:({name})=>()=>name==='Trip'?[item]:[]},
    selection:()=>[item],
-   make:()=>({}), add:()=>{}, import:()=>[item],
    activate:()=>{}, spotlight:()=>{}
  }
  `
@@ -42,8 +41,6 @@ func TestAutomation(t *testing.T) {
 		t.Fatal("unsafe mock")
 	}
 	for _, payload := range []string{
-		`{"action":"import","files":["/tmp/fixture.jpg"],"album":"new"}`,
-		`{"action":"batch-edit","ids":["AA"],"title":"中文","favorite":false,"keywords":["a","b"],"album":"test"}`,
 		`{"action":"show","ids":["AA"]}`,
 		`{"action":"show","container":"album","folders":["Trip"]}`,
 		`{"action":"inspect"}`,

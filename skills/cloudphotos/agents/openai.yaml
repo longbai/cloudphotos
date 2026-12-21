@@ -1,0 +1,4 @@
+interface:
+  display_name: "云相册"
+  short_description: "查询华为与 Apple 云相册，用缩略图选片、下载原件并校验备份"
+  default_prompt: "使用 $cloudphotos 查找合肥的照片，先用缩略图选片。"

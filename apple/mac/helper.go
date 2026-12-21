@@ -16,7 +16,7 @@ func verifiedHelper() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(filepath.Dir(exe), "applephotos-bridge")
+	path := filepath.Join(filepath.Dir(exe), "cloudphotos-bridge")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err

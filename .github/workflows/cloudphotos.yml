@@ -1,0 +1,29 @@
+name: Cloudphotos Go tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - shell: bash
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -cover ./...
+      - shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test ./...
+          go build -o cloudphotos.exe ./cmd/cloudphotos
+          ./cloudphotos.exe version
+          ./cloudphotos.exe apple --help
+          ./cloudphotos.exe huawei --help

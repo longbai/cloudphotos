@@ -1,6 +1,7 @@
 package photos
 
 import (
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,12 +19,7 @@ func (idx resourceIndex) find(a *Asset) error {
 		return nil
 	}
 	if a.Missing {
-		thumb := filepath.Join("resources", "derivatives", "masters", a.UUID[:1], a.UUID+"_4_5005_c.jpeg")
-		if st, err := idx.lib.Stat(thumb); err == nil && st.Mode().IsRegular() {
-			a.PreviewPath = filepath.Join(idx.lib.Name(), thumb)
-		}
-		for _, suffix := range []string{"_1_201_a.jpeg", "_1_105_c.jpeg", "_1_102_o.jpeg", "_1_5005_c.jpeg", "_1_5003_c.jpeg"} {
-			rel := filepath.Join("resources", "derivatives", a.UUID[:1], a.UUID+suffix)
+		for _, rel := range previewFiles(a.UUID) {
 			if st, err := idx.lib.Stat(rel); err == nil && st.Mode().IsRegular() {
 				a.PreviewPath = filepath.Join(idx.lib.Name(), rel)
 				break
@@ -106,4 +102,46 @@ func (idx resourceIndex) find(a *Asset) error {
 	a.Live = a.Live || a.LivePath != ""
 	a.RawPath = files[stem+"_4"]
 	return nil
+}
+
+// These are observed Photos cache layouts, not a stable public API.
+func previewFiles(id string) []string {
+	if id == "" || !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
+		return nil
+	}
+	var paths []string
+	for _, suffix := range []string{"_1_201_a.jpeg", "_1_105_c.jpeg", "_1_102_o.jpeg", "_1_5005_c.jpeg", "_1_5003_c.jpeg", "_1_5005_s.jpeg", "_1_5003_s.jpeg"} {
+		paths = append(paths, filepath.Join("resources", "derivatives", id[:1], id+suffix))
+	}
+	return append(paths, filepath.Join("resources", "derivatives", "masters", id[:1], id+"_4_5005_c.jpeg"))
+}
+
+// LocalPreview chooses an existing derivative by actual dimensions, even if
+// the original is present. It never opens an original or writes to the bundle.
+func LocalPreview(lib *os.Root, id string, large bool) string {
+	var best string
+	size := 0
+	for _, rel := range previewFiles(id) {
+		st, err := lib.Lstat(rel)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		f, err := lib.Open(rel)
+		if err != nil {
+			continue
+		}
+		cfg, err := jpeg.DecodeConfig(f)
+		f.Close()
+		if err != nil {
+			continue
+		}
+		edge := max(cfg.Width, cfg.Height)
+		if (large || size < 320) && edge > size || !large && edge >= 320 && edge < size {
+			best, size = rel, edge
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return filepath.Join(lib.Name(), best)
 }

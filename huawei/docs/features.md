@@ -19,13 +19,13 @@
 ## 选片与报表
 
 ```sh
-huawei query --ext heic --from-time 08:00 --to-time 12:00 --count
-huawei query --regex '^IMG_[0-9]+' --newest-first --limit 10
-huawei query --regex '旅行|假期' --match-template '{album}' --count
-huawei query --near 30.259,120.139 --radius-km 2 --only-photos
-huawei query --quiet --print '{id} {created.date} {stem} {place.name,未知}'
-huawei query -f id '{id}' -f album '{album}' -f date '{created.date}' --limit 10
-huawei uuid --favorite | huawei export ~/Pictures/Huawei --uuid-from-file - --export-by-date --dry-run
+cloudphotos huawei query --ext heic --from-time 08:00 --to-time 12:00 --count
+cloudphotos huawei query --regex '^IMG_[0-9]+' --newest-first --limit 10
+cloudphotos huawei query --regex '旅行|假期' --match-template '{album}' --count
+cloudphotos huawei query --near 30.259,120.139 --radius-km 2 --only-photos
+cloudphotos huawei query --quiet --print '{id} {created.date} {stem} {place.name,未知}'
+cloudphotos huawei query -f id '{id}' -f album '{album}' -f date '{created.date}' --limit 10
+cloudphotos huawei uuid --favorite | cloudphotos huawei export ~/Pictures/Huawei --uuid-from-file - --export-by-date --dry-run
 ```
 
 - `query` 默认表格，`--json` 返回包含 items 的对象，`dump` 默认详细 CSV。`--field 列名 模板` 可重复，输出自定义 CSV 或 JSON 数组。`template -T` 在每项上渲染一行文本。
@@ -36,15 +36,15 @@ huawei uuid --favorite | huawei export ~/Pictures/Huawei --uuid-from-file - --ex
 ## 编辑、校时与定位
 
 ```sh
-huawei edit --favorite --add-keyword 精选 --add-album 精选 --details
-huawei edit --id "$ID" --set-title 日落 --set-favorite --add-person 小明 --add-label 风景
-huawei edit --id "$ID" --set-gps 30.259,120.139 --set-place 西湖
-huawei timewarp --album 旅行 --shift=-1h --offset +08:00
-huawei add-locations --window 5m --details
-huawei query --inferred-gps --details
-huawei query --local-edits --count
-huawei edit --inferred-gps --reset-gps
-huawei edit --id "$ID" --reset
+cloudphotos huawei edit --favorite --add-keyword 精选 --add-album 精选 --details
+cloudphotos huawei edit --id "$ID" --set-title 日落 --set-favorite --add-person 小明 --add-label 风景
+cloudphotos huawei edit --id "$ID" --set-gps 30.259,120.139 --set-place 西湖
+cloudphotos huawei timewarp --album 旅行 --shift=-1h --offset +08:00
+cloudphotos huawei add-locations --window 5m --details
+cloudphotos huawei query --inferred-gps --details
+cloudphotos huawei query --local-edits --count
+cloudphotos huawei edit --inferred-gps --reset-gps
+cloudphotos huawei edit --id "$ID" --reset
 ```
 
 这些修改命令默认仅预览，`--details` 输出拟保存的本地覆盖值。确认范围后给对应命令添加 `--apply`。未指定筛选条件时处理整个在库集合。`--reset-gps` 清除本地坐标、推算标记和地点覆盖值。`--reset` 清除此项全部本地修改，恢复来源值。
@@ -54,12 +54,12 @@ SQLite 将本地修改与来源扫描结果分开保存。相同 ID 且来源版
 ## 跨库工作流
 
 ```sh
-huawei --profile archive import ~/Pictures/Archive --digest
-huawei compare default archive --details
-huawei --profile archive sync default --details
-huawei exportdb ~/Pictures/Huawei --details
-huawei orphans ~/Pictures/Huawei
-huawei verify ~/Pictures/Huawei
+cloudphotos huawei --profile archive import ~/Pictures/Archive --digest
+cloudphotos huawei compare default archive --details
+cloudphotos huawei --profile archive sync default --details
+cloudphotos huawei exportdb ~/Pictures/Huawei --details
+cloudphotos huawei orphans ~/Pictures/Huawei
+cloudphotos huawei verify ~/Pictures/Huawei
 ```
 
 `compare` 对相同摘要的副本逐个配对。没有摘要的项目单独列出。多组件项目仅比较主文件。`--profile archive sync default` 从 default 复制到 archive，只匹配来源库中唯一的主文件摘要，跳过未计算或有歧义的项目。会采用来源的可用标题、描述、收藏、拍摄时间和坐标，合并关键词、人物、标签和相册名。使用 `--apply` 保存到目标库。此命令不会传输媒体或删除相册。
@@ -79,11 +79,11 @@ huawei verify ~/Pictures/Huawei
 
 ```bash
 filters=(--album '相机' --album '旅行' --year 2025 --only-photos)
-huawei query "${filters[@]}" --count
-huawei query "${filters[@]}" --newest-first --limit 10 --json
-huawei template '{year}/{month}/{stem}.{ext}' "${filters[@]}" --limit 5
-huawei export ~/Pictures/Huawei "${filters[@]}" --dry-run
-huawei export ~/Pictures/Huawei "${filters[@]}" --update --report run.jsonl
+cloudphotos huawei query "${filters[@]}" --count
+cloudphotos huawei query "${filters[@]}" --newest-first --limit 10 --json
+cloudphotos huawei template '{year}/{month}/{stem}.{ext}' "${filters[@]}" --limit 5
+cloudphotos huawei export ~/Pictures/Huawei "${filters[@]}" --dry-run
+cloudphotos huawei export ~/Pictures/Huawei "${filters[@]}" --update --report run.jsonl
 ```
 
 同一张照片属于两个相册时只计一次。项目数与文件数分别报告，一张动态照片可能有两个媒体文件。template 展示模板渲染结果，不检查目标盘，最终冲突路径以 export --dry-run 为准。

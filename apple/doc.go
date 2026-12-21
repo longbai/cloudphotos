@@ -1,6 +1,6 @@
-// Package applephotos provides the bundled user guide. Import photos,
+// Package apple provides the bundled user guide. Import photos,
 // exporter and mac directly for library access, exports and Photos.app.
-package applephotos
+package apple
 
 import _ "embed"
 

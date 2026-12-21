@@ -1,14 +1,13 @@
 package exporter
 
 import (
-	"encoding/json"
+	"bytes"
 	"image"
 	"image/jpeg"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/longbai/cloudphotos/apple/photos"
 )
@@ -39,26 +38,30 @@ func TestRealExif(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	a := photos.Asset{Width: 100, Height: 80, Date: time.Date(2022, 3, 4, 5, 6, 7, 0, time.FixedZone("", 28800)), Location: &[2]float64{-33.5, 121.25}}
-	a.Rating = 4
-	a.Faces = []photos.Face{{Name: "X, Y", X: .3, Y: .5, Size: .2}}
-	if err := (MetadataOptions{Rating: true, GPS: true, Faces: true}).Write(path, a, true); err != nil {
+	before, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path + "_original"); err != nil {
+	lib, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (MetadataOptions{DatesOnly: true}).Write(path, a, false); err != nil {
-		t.Fatal(err)
-	}
-	data, err := exec.Command("exiftool", "-j", "-n", "-GPSLatitude", "-GPSLongitude", "-Rating", "-RegionName", "-DateTimeOriginal", "-OffsetTimeOriginal", path).Output()
-	var got []map[string]any
-	if err != nil || json.Unmarshal(data, &got) != nil || len(got) != 1 {
-		t.Fatal(err, string(data))
-	}
-	for k, v := range map[string]any{"GPSLatitude": -33.5, "GPSLongitude": 121.25, "Rating": float64(4), "RegionName": "X, Y", "OffsetTimeOriginal": "+08:00", "DateTimeOriginal": "2022:03:04 05:06:07"} {
-		if got[0][k] != v {
-			t.Error(k, string(data))
+	defer lib.Close()
+	opts := Options{ExifTool: true}
+	err = opts.prepare(lib, photos.Asset{Title: "Export title", Path: path}, resource{"original", path}, func(_ *os.Root, copyPath string, _ photos.Asset) error {
+		if copyPath == path {
+			t.Fatal("expected a staged copy")
 		}
+		data, err := exec.Command("exiftool", "-s3", "-Title", copyPath).Output()
+		if err != nil || string(data) != "Export title\n" {
+			t.Fatal(err, string(data))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("original changed", err)
 	}
 }

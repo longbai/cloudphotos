@@ -22,6 +22,7 @@ import (
 	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/planner"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/clioutput"
 )
 
 func strPtr(s string) *string {
@@ -70,7 +71,7 @@ func (a *App) cmdList() *cobra.Command {
 			for _, name := range names {
 				c, err := catalog.Open(dir, name, false)
 				if err != nil {
-					continue
+					return fmt.Errorf("open profile %q: %w", name, err)
 				}
 				b, _ := c.Binding()
 				act, _ := c.Active()
@@ -89,7 +90,7 @@ func (a *App) cmdList() *cobra.Command {
 			}
 			switch fmtMode {
 			case "json":
-				return a.writeJSON(map[string]any{"schema_version": model.SchemaVersion, "profiles": items})
+				return a.writeJSON(clioutput.List(items))
 			case "jsonl":
 				out := make([]any, len(items))
 				for i := range items {
@@ -583,11 +584,9 @@ func (a *App) cmdAlbums() *cobra.Command {
 			}
 			switch fmtMode {
 			case "json":
-				return a.writeJSON(map[string]any{
-					"schema_version": model.SchemaVersion,
-					"supported":      snap.Caps.Albums,
-					"albums":         items,
-				})
+				result := clioutput.List(items)
+				result["supported"] = snap.Caps.Albums
+				return a.writeJSON(result)
 			case "jsonl":
 				out := make([]any, len(items))
 				for i := range items {
@@ -656,24 +655,10 @@ func (a *App) cmdFacet(name, short string, capOK func(model.Capabilities) bool, 
 					}
 				}
 			}
-			type row struct {
-				SchemaVersion int    `json:"schema_version"`
-				Value         string `json:"value"`
-				Count         int    `json:"count"`
-			}
-			items := make([]row, 0, len(counts))
-			for k, v := range counts {
-				items = append(items, row{SchemaVersion: model.SchemaVersion, Value: k, Count: v})
-			}
-			sort.Slice(items, func(i, j int) bool {
-				if items[i].Count != items[j].Count {
-					return items[i].Count > items[j].Count
-				}
-				return items[i].Value < items[j].Value
-			})
+			items := clioutput.Counts(counts)
 			switch fmtMode {
 			case "json":
-				return a.writeJSON(map[string]any{"schema_version": model.SchemaVersion, name: items})
+				return a.writeJSON(clioutput.List(items))
 			case "jsonl":
 				out := make([]any, len(items))
 				for i := range items {
@@ -1107,7 +1092,7 @@ func (a *App) cmdExport() *cobra.Command {
 	var dirTpl, fileTpl, reportPath string
 	var sidecars []string
 	var dryRun, update, onlyNew, updateErrors, requireOriginal, touchFile bool
-	var skipEdited, skipLive, skipRaw, byDate, noProgress bool
+	var originalOnly, skipEdited, skipLive, skipRaw, byDate, noProgress bool
 	var retries int
 
 	cmd := &cobra.Command{
@@ -1247,13 +1232,13 @@ func (a *App) cmdExport() *cobra.Command {
 			}
 
 			skipRoles := map[string]bool{}
-			if skipEdited {
+			if originalOnly || skipEdited {
 				skipRoles[model.RoleEdited] = true
 			}
-			if skipLive {
+			if originalOnly || skipLive {
 				skipRoles[model.RoleLiveVideo] = true
 			}
-			if skipRaw {
+			if originalOnly || skipRaw {
 				skipRoles[model.RoleRaw] = true
 			}
 
@@ -1267,7 +1252,7 @@ func (a *App) cmdExport() *cobra.Command {
 				Sidecar:         sidecarJSON,
 				SidecarXMP:      sidecarXMP,
 				TouchFile:       touchFile,
-				RequireOriginal: requireOriginal,
+				RequireOriginal: originalOnly || requireOriginal,
 				SkipRoles:       skipRoles,
 				DryRun:          dryRun,
 				SourceID:        b.SourceID,
@@ -1340,6 +1325,7 @@ func (a *App) cmdExport() *cobra.Command {
 	f.BoolVar(&onlyNew, "only-new", false, "Only export items never successfully exported before")
 	f.BoolVar(&updateErrors, "update-errors", false, "Retry items that failed in an earlier export")
 	f.StringVar(&reportPath, "report", "", "Write JSONL per-item report to PATH (or - for stdout)")
+	f.BoolVar(&originalOnly, "original-only", false, "Export only the primary original, failing on unverified quality")
 	f.BoolVar(&requireOriginal, "require-original", false, "Fail items whose quality is unknown instead of exporting them")
 	f.BoolVar(&skipEdited, "skip-edited", false, "Skip edited version components")
 	f.BoolVar(&skipLive, "skip-live", false, "Skip standalone live photo video components")

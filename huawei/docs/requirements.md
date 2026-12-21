@@ -27,7 +27,7 @@
 ### FR-GLB-02：Profile 与数据源单向绑定
 - 每个 Profile 在首次绑定数据源（云端账号、指定本地目录或 ZIP 集合）后，记录来源类型与身份标识。
 - 拒绝静默切换：当同一 Profile 检测到账号变更或传入不同类型的 `--source` 时，必须中止并报错（退出码 `2`），提示用户指定新的 `--profile`。
-- 提供 `huawei list` 命令（M1）：列出本地所有已初始化的 Profile 名称、绑定来源类型、最近一次完整快照时间及项目总数。
+- 提供 `cloudphotos huawei list` 命令（M1）：列出本地所有已初始化的 Profile 名称、绑定来源类型、最近一次完整快照时间及项目总数。
 
 ### FR-GLB-03：标准流分离与机器可读输出规范
 - **流分离**：标准输出（`stdout`）仅输出命令业务数据或 `--report -` 报告；扫描进度、下载进度、重试提示与诊断告警一律写入标准错误（`stderr`）。
@@ -52,9 +52,9 @@
 ## 3. 认证与数据源接入（AUTH & SRC）
 
 ### FR-AUTH-01：云端账号认证管理（M0 验证 / M3 正式开放）
-- `huawei auth login`：优先通过官方授权机制登录；若需独立浏览器会话辅助交互登录，由用户本人完成验证码与多因素认证（MFA），浏览器依赖按需加载，离线命令严禁拉起浏览器。
-- `huawei auth status`：输出当前 Profile 绑定的脱敏账号标识、登录态有效性及最近校验时间；未登录时返回退出码 `3`。
-- `huawei auth logout`：清除当前 Profile 的本地登录凭据与独立会话缓存，**保留** `catalog.sqlite` 历史索引快照与已导出的备份目录。
+- `cloudphotos huawei auth login`：优先通过官方授权机制登录；若需独立浏览器会话辅助交互登录，由用户本人完成验证码与多因素认证（MFA），浏览器依赖按需加载，离线命令严禁拉起浏览器。
+- `cloudphotos huawei auth status`：输出当前 Profile 绑定的脱敏账号标识、登录态有效性及最近校验时间；未登录时返回退出码 `3`。
+- `cloudphotos huawei auth logout`：清除当前 Profile 的本地登录凭据与独立会话缓存，**保留** `catalog.sqlite` 历史索引快照与已导出的备份目录。
 - **凭据安全**：凭据优先存储于操作系统钥匙串（如 macOS Keychain），独立会话目录权限限制为当前用户（`0700`/`0600`）。严禁将 Cookie、Token 或带签名的临时下载 URL 写入日志、`catalog.sqlite`、`manifest.sqlite` 或旁车文件。
 
 ### FR-SRC-01：统一数据源抽象接口
@@ -89,7 +89,7 @@
 ## 4. 扫描与索引快照（SCAN & INFO）
 
 ### FR-SCAN-01：`scan` 命令与来源绑定（M1）
-- 命令形式：`huawei scan [--source <PATH> ...]`。
+- 命令形式：`cloudphotos huawei scan [--source <PATH> ...]`。
 - 首次执行：
   - 省略 `--source`：绑定当前 Profile 为云端数据源（需已登录，否则返回退出码 `3`）。
   - 指定 `--source`：校验路径存在且全部为目录或 ZIP，绑定当前 Profile 为离线数据源。支持重复传入多个 `--source` 以合并索引多个导出 ZIP。
@@ -105,12 +105,12 @@
 - **消失项目处理**：完整扫描完成后，上次快照存在但本次未出现的项目仅标记为未见/源端缺失（供 `--missing` 查询），**绝不自动删除已导出的本地备份文件**。
 
 ### FR-INFO-01：`info` 图库统计与能力查看（M1）
-- 命令形式：`huawei info [--capabilities] [--format text|json]`。
+- 命令形式：`cloudphotos huawei info [--capabilities] [--format text|json]`。
 - 默认输出：当前 Profile 名称、数据源类型与路径/脱敏账号、最近一次完整快照的扫描时间与范围、项目总数（按照片/视频细分）、组件文件总数、已知总字节数，以及**未知项统计**（未知大小数、无拍摄时间数、质量标记为 `unknown` 的组件数）。
 - `--capabilities`：输出当前数据源支持的能力清单（支持的筛选标志位、组件角色支持情况、是否支持断点续传与源端哈希）。
 
 ### FR-INFO-02：`albums` 相册列表（M1）
-- 命令形式：`huawei albums [--format text|json|jsonl|csv]`。
+- 命令形式：`cloudphotos huawei albums [--format text|json|jsonl|csv]`。
 - 输出当前活动快照中的相册列表，包含：相册 ID、相册名称、包含的项目数量（按稳定规则排序）。
 - 若当前数据源不提供相册元数据（如普通文件夹或无相册结构的 ZIP），文本模式下明确输出来源能力限制说明，机器格式下输出空列表及能力提示字段。
 
@@ -236,8 +236,8 @@
 ## 7. 离线完整性校验（VER）
 
 ### FR-VER-01：`verify` 独立离线核验（M1/M2）
-- 命令形式：`huawei verify <DEST> [--format text|json|jsonl|csv]`。
-- **零外部依赖**：仅读取 `DEST/.huaweiphotos/manifest.sqlite` 中状态为 `committed` 的受管输出记录（含媒体文件与受管旁车文件）并核对 `DEST` 下的实际文件。**不需要登录账号，不需要网络连接，也不依赖用户配置目录下的 `catalog.sqlite`**（可将移动硬盘挂载到另一台电脑上直接执行 `huawei verify /Volumes/Backup/Huawei`）。
+- 命令形式：`cloudphotos huawei verify <DEST> [--format text|json|jsonl|csv]`。
+- **零外部依赖**：仅读取 `DEST/.huaweiphotos/manifest.sqlite` 中状态为 `committed` 的受管输出记录（含媒体文件与受管旁车文件）并核对 `DEST` 下的实际文件。**不需要登录账号，不需要网络连接，也不依赖用户配置目录下的 `catalog.sqlite`**（可将移动硬盘挂载到另一台电脑上直接执行 `cloudphotos huawei verify /Volumes/Backup/Huawei`）。
 - 逐项检查内容：
   1. 目标相对路径是否存在且为常规文件（拒绝逃逸符号链接）；
   2. 实际字节大小是否与清单记录一致；

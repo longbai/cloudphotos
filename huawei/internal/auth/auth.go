@@ -82,14 +82,14 @@ func Load(configDir, profile string) (*Session, error) {
 	}
 	b, err := os.ReadFile(sessionPath(configDir, profile))
 	if os.IsNotExist(err) {
-		return nil, apperr.Wrap(apperr.Login, fmt.Errorf("profile %q: %w; run 'huawei auth login'", profile, ErrNotLoggedIn))
+		return nil, apperr.Wrap(apperr.Login, fmt.Errorf("profile %q: %w; run 'cloudphotos huawei auth login'", profile, ErrNotLoggedIn))
 	}
 	if err != nil {
 		return nil, err
 	}
 	var s Session
 	if err := json.Unmarshal(b, &s); err != nil {
-		return nil, apperr.Wrap(apperr.Login, fmt.Errorf("profile %q session is corrupt; run 'huawei auth login'", profile))
+		return nil, apperr.Wrap(apperr.Login, fmt.Errorf("profile %q session is corrupt; run 'cloudphotos huawei auth login'", profile))
 	}
 	if strings.TrimSpace(s.Cookie) == "" {
 		return nil, apperr.Wrap(apperr.Login, fmt.Errorf("profile %q: %w", profile, ErrNotLoggedIn))

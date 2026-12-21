@@ -3,13 +3,10 @@
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
-case "$(uname -m)" in
-  arm64) cli=dist/macos-arm64/applephotos ;;
-  x86_64) cli=dist/macos-amd64/applephotos ;;
-  *) echo "Requires macOS on Apple Silicon or Intel." >&2; exit 2 ;;
-esac
+cli=../cloudphotos
+if [[ ! -x "$cli" ]]; then cli=$(command -v cloudphotos || true); fi
 if [[ ! -x "$cli" ]]; then
-  echo "Build the CLI first with scripts/package-macos.sh" >&2
+  echo "Build cloudphotos first from the repository root" >&2
   exit 2
 fi
 if (( $# > 1 )); then
@@ -24,7 +21,7 @@ status=0
 record "macOS $(sw_vers -productVersion) / $(uname -m)"
 record "Report excludes album names, file paths, media and UUIDs."
 # Only display errors locally. Never store paths or raw preflight JSON.
-result=$("$cli" preflight --photokit "$@") || status=1
+result=$("$cli" apple preflight --photokit "$@") || status=1
 field() { printf '%s' "$result" | /usr/bin/plutil -extract "$1" raw -o - - 2>/dev/null || printf 'unknown'; }
 active=$(field active)
 readable=$(field database_readable)
@@ -33,7 +30,7 @@ record "active=$active database_readable=$readable photokit_ready=$native"
 check() {
   local title=$1
   shift
-  if "$cli" "$@" >/dev/null; then
+  if "$cli" apple "$@" >/dev/null; then
     record "$title OK"
   else
     record "$title FAILED"

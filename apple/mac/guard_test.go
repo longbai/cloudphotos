@@ -46,3 +46,11 @@ func TestReferenceBoundary(t *testing.T) {
 		t.Fatal("accepted outside root")
 	}
 }
+
+func TestRejectUnsupportedActions(t *testing.T) {
+	for _, action := range []string{"create", "import", "edit", "batch-edit", "unknown"} {
+		if _, err := Apply(Request{Action: action}); err == nil || err.Error() != "unsupported Photos operation" {
+			t.Errorf("%s: %v", action, err)
+		}
+	}
+}

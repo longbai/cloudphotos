@@ -29,32 +29,13 @@ var plist []byte
 var script string
 
 type Request struct {
-	Added         string      `json:"date_added,omitempty"`
-	RemoveAlbum   string      `json:"remove_album,omitempty"`
-	Database      string      `json:"database,omitempty"`
-	RawFile       string      `json:"raw_file,omitempty"`
-	EditedLive    string      `json:"edited_live,omitempty"`
-	Adjustment    string      `json:"adjustment,omitempty"`
-	Resource      string      `json:"resource,omitempty"`
-	Zone          string      `json:"timezone,omitempty"`
-	ClearLocation bool        `json:"clear_location,omitempty"`
-	Container     string      `json:"container,omitempty"`
-	AlbumPaths    [][]string  `json:"album_paths,omitempty"`
-	EditedFile    string      `json:"edited_file,omitempty"`
-	Folders       []string    `json:"folders,omitempty"`
-	Merge         bool        `json:"merge,omitempty"`
-	Albums        []string    `json:"albums,omitempty"`
-	Action        string      `json:"action"`
-	IDs           []string    `json:"ids,omitempty"`
-	Files         []string    `json:"files,omitempty"`
-	Album         string      `json:"album,omitempty"`
-	Title         *string     `json:"title,omitempty"`
-	Description   *string     `json:"description,omitempty"`
-	Favorite      *bool       `json:"favorite,omitempty"`
-	Keywords      *[]string   `json:"keywords,omitempty"`
-	Location      *[2]float64 `json:"location,omitempty"`
-	Date          string      `json:"date,omitempty"`
-	Shift         float64     `json:"shift,omitempty"`
+	Database  string   `json:"database,omitempty"`
+	Resource  string   `json:"resource,omitempty"`
+	Container string   `json:"container,omitempty"`
+	Folders   []string `json:"folders,omitempty"`
+	Action    string   `json:"action"`
+	IDs       []string `json:"ids,omitempty"`
+	Files     []string `json:"files,omitempty"`
 }
 
 func execute(input []byte, command string, args ...string) ([]byte, error) {
@@ -74,80 +55,17 @@ func execute(input []byte, command string, args ...string) ([]byte, error) {
 	return data, nil
 }
 
+// Apply only supports reading the selection or revealing an item.
 func Apply(r Request) ([]string, error) {
-	var b Bridge
-	defer b.Close()
-	return b.Apply(r)
-}
-
-// Apply reuses one compiled PhotoKit helper across a batch.
-func (b *Bridge) Apply(r Request) ([]string, error) {
+	if r.Action != "inspect" && r.Action != "show" {
+		return nil, errors.New("unsupported Photos operation")
+	}
 	if r.Database != "" {
 		if err := CheckLibrary(r.Database); err != nil {
 			return nil, err
 		}
 	}
-	if r.Added != "" || r.Zone != "" || r.ClearLocation || r.RemoveAlbum != "" {
-		if len(r.IDs) != 1 || r.Database == "" {
-			return nil, errors.New("native edit requires one asset and database")
-		}
-		_, err := b.run("edit", r.IDs[0], r.Date, r.Zone, fmt.Sprint(r.ClearLocation), r.RemoveAlbum, r.Added, r.Database)
-		if err != nil {
-			return nil, err
-		}
-		r.Date = ""
-		if r.Title == nil && r.Description == nil && r.Favorite == nil && r.Keywords == nil && r.Album == "" {
-			return r.IDs, nil
-		}
-	}
-	if r.Action == "import" {
-		if !r.Paired() {
-			if len(r.Files) != 1 {
-				return nil, errors.New("expected one original")
-			}
-			ids, err := automation(Request{Action: "import", Files: r.Files})
-			if err != nil || len(ids) == 0 {
-				return ids, err
-			}
-			r.IDs = ids
-		} else {
-			if len(r.Files) < 1 || len(r.Files) > 2 {
-				return nil, errors.New("expected original and optional live movie")
-			}
-			if r.Database == "" {
-				return nil, errors.New("paired import needs --library pointing to the active system library")
-			}
-			live := ""
-			if len(r.Files) == 2 {
-				live = r.Files[1]
-			}
-			data, err := b.run("create", r.Files[0], live, r.EditedFile, r.RawFile, r.EditedLive, r.Adjustment, r.Database)
-			if err != nil {
-				return nil, err
-			}
-			r.IDs = []string{strings.TrimSpace(string(data))}
-		}
-		if r.Album == "" && len(r.Albums)+len(r.AlbumPaths)+len(r.Folders) == 0 && r.Date == "" && r.Favorite == nil && r.Location == nil && r.Title == nil && r.Description == nil && r.Keywords == nil {
-			return r.IDs, nil
-		}
-		r.Action = "batch-edit"
-		if r.Database != "" {
-			if err := CheckLibrary(r.Database); err != nil {
-				return r.IDs, fmt.Errorf("created %s, metadata pending: %w", r.IDs[0], err)
-			}
-		}
-		ids, err := automation(r)
-		if err != nil {
-			return r.IDs, fmt.Errorf("created %s, metadata incomplete: %w", r.IDs[0], err)
-		}
-		return ids, nil
-	}
 	return automation(r)
-}
-
-// Paired reports whether the import requires a PhotoKit resource transaction.
-func (r Request) Paired() bool {
-	return len(r.Files) > 1 || r.EditedFile != "" || r.RawFile != "" || r.EditedLive != "" || r.Adjustment != ""
 }
 
 // Bridge is scoped to one CLI invocation and built lazily on the first request.
@@ -174,7 +92,7 @@ func (b *Bridge) run(args ...string) ([]byte, error) {
 		return execute(nil, path, args...)
 	}
 	if b.dir == "" {
-		dir, err := os.MkdirTemp("", "applephotos-bridge-")
+		dir, err := os.MkdirTemp("", "cloudphotos-bridge-")
 		if err != nil {
 			return nil, err
 		}
@@ -196,6 +114,19 @@ func (b *Bridge) run(args ...string) ([]byte, error) {
 	}
 	return execute(nil, filepath.Join(b.dir, "bridge"), args...)
 }
+
+// Preview requests an in-memory display image from the verified system library.
+func (b *Bridge) Preview(id string, large bool) ([]byte, error) {
+	if b.Database == "" {
+		return nil, errors.New("preview requires a database")
+	}
+	kind := "thumb"
+	if large {
+		kind = "large"
+	}
+	return b.run(kind, id, "", b.Database)
+}
+
 func (b *Bridge) Download(uuid, kind, dir string) (string, error) {
 	data, err := b.run(kind, uuid, dir, b.Database)
 	if err != nil {
@@ -242,7 +173,7 @@ func (b *Bridge) Resources(id string) (map[string]bool, error) {
 	return m, nil
 }
 
-// Authorize checks PhotoKit access and the expected library before writes.
+// Authorize checks PhotoKit access and the expected library before reading resources.
 func (b *Bridge) Authorize() error {
 	_, err := b.run("authorize", b.Database)
 	return err

@@ -57,10 +57,10 @@
 
 采用 Go，模块路径为 `github.com/longbai/cloudphotos`。建议使用 Cobra 组织子命令，使用 `database/sql` 和纯 Go 驱动 `modernc.org/sqlite` 访问 SQLite。ZIP 读取、流式复制和摘要计算分别使用 `archive/zip`、`io` 和 `crypto/sha256`。浏览器依赖按需安装，离线命令不启动浏览器。
 
-首批发布 macOS 和 Linux 的 arm64、amd64 可执行文件。发布后也可通过 `go install github.com/longbai/cloudphotos/huawei/cmd/huawei@latest` 安装。使用标准库 `testing` 和 `httptest` 编写表驱动测试并模拟分页、限流和中断。持续集成运行 `go test ./...`、`go vet ./...` 和 `CGO_ENABLED=0 go build ./cmd/huawei`。
+首批发布 macOS 和 Linux 的 arm64、amd64 可执行文件。发布后也可通过 `go install github.com/longbai/cloudphotos/cmd/cloudphotos@latest` 安装。使用标准库 `testing` 和 `httptest` 编写表驱动测试并模拟分页、限流和中断。持续集成运行 `go test ./...`、`go vet ./...` 和 `CGO_ENABLED=0 go build ./cmd/cloudphotos`。
 
 ```text
-cmd/huawei/main.go   进程入口、信号取消和退出码
+cmd/cloudphotos/main.go   进程入口、信号取消和退出码
 internal/
   cli/                     Cobra 命令、参数和输出渲染
   source/                  Source 接口及云端、目录、ZIP 和测试实现
