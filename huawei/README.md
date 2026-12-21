@@ -1,6 +1,6 @@
 # huawei
 
-用 Go 开发的华为云图库命令行工具。云端直连处于实验阶段。以下命令在仓库的 `huawei/` 子目录执行。原有的 `huaweiphotos/` 用户配置目录和 `.huaweiphotos/` 备份清单目录保持不变。
+用 Go 开发的华为云图库命令行工具。云端直连处于实验阶段。以下命令在仓库的 `huawei/` 子目录执行。
 
 核心功能包括浏览相册、组合筛选、查看元数据、查找重复照片、预览路径模板、增量导出与离线校验。人物、地点、标签和动态照片等功能按数据源能力开放。
 
@@ -35,7 +35,22 @@ go build -o huawei ./cmd/huawei
 
 如果终端显示不完整，运行 `./huawei auth login --qr-png`，打开提示路径中的临时图片。换码时请打开新路径，程序在换码和正常退出时清理旧图片。请勿分享二维码或登录日志。
 
-账号通过远程校验后才会保存会话。默认配置还会在 `~/.huaweicloud`（其他 Profile 为 `~/.huaweicloud.<profile>`）保存 Cookie 副本。使用 `--config-dir` 可避免写入这份副本。`auth logout` 会清除当前会话以及内容仍与该会话匹配的默认 Cookie 副本。
+账号通过远程校验后才会保存会话。`auth logout` 仅移除当前 Profile 的会话。
+
+## 本地存储
+
+默认目录为 `$HOME/.cloudphotos/huawei/`。用 `--config-dir` 可覆盖该目录。额外的 Profile 使用 `profiles/<名称>/` 隔离会话、图库和预览，共用厂商地址库。
+
+| 路径 | 内容 |
+|---|---|
+| `session.json` | Cookie 和 CSRFToken，权限 0600 |
+| `catalog.sqlite` | 图库索引、GPS 和中英文地址 |
+| `addresses.sqlite` | 地名库 |
+| `thumbnail/` | 缩略图和视频封面 |
+| `cache/large/` | 大图预览 |
+| `cache/` | GeoNames 下载包、临时二维码和预览写入临时文件 |
+
+用户指定的导出文件、备份清单及断点续传文件仍随目标目录保存，便于离线校验和同盘提交。
 
 ## 用法
 
@@ -72,11 +87,11 @@ GPS 中断时可执行 `huawei scan --gps-only` 续扫。中国省市区县按�
 
 `some` 和 `thumbnail` 都是 `thumb` 的别名。每页默认 12 项，最多 100 项。用 `items[].path` 查看 JPEG，视频只显示封面。大图需要指定 ID，可重复传入 `--id`。两档预览均不会下载原件。
 
-整页命中缓存时可离线查看。缺图时程序会验证已有会话并下载缺少的预览。若缺少会话或验证确认失效，运行 `auth login --skip-scan` 后重试。退出登录会保留本地索引和 Profile 下的 `previews/` 缓存。
+整页命中缓存时可离线查看。缺图时程序会验证已有会话并下载缺少的预览。若缺少会话或验证确认失效，运行 `auth login --skip-scan` 后重试。退出登录会保留本地索引和 Profile 下的 `thumbnail/` 和 `cache/large/` 缓存。
 
 ## 按城市和国家查找
 
-首次云端 GPS 扫描会自动初始化。已有图库可直接执行 `address init`，无需重新登录。初始化优先复用现有库，新建时使用指定的本地文件或库旁的 cities15000.zip，缺少缓存才下载 [GeoNames 全球城市包](https://download.geonames.org/export/dump/)。指定本地文件时可用 `address init /path/to/cities15000.zip` 或 `auth login --address-file /path/to/cities15000.zip`。
+首次云端 GPS 扫描会自动初始化。已有图库可直接执行 `address init`，无需重新登录。初始化优先复用现有库，新建时使用指定的本地文件或`cache/cities15000.zip`，缺少缓存才下载 [GeoNames 全球城市包](https://download.geonames.org/export/dump/)。指定本地文件时可用 `address init /path/to/cities15000.zip` 或 `auth login --address-file /path/to/cities15000.zip`。
 
 ```bash
 huawei address init
@@ -93,7 +108,7 @@ huawei address refresh --profile other
 
 `--address` 精确查图库索引中的城市、国家或自定义地点。加 `--radius-km` 时先把名称或别名解析为坐标，再按球面距离筛选。同名点可用 `address lookup` 查看，再选 `--near 纬度,经度`。`--place` 保留已有地名子串匹配。全球城市按 25 公里内最近的居民点估算，边境、郊区和海岛可能误判或无匹配。中文别名不完整，英文栏可能为当地名称转写。参见[数据与索引说明](docs/gallery.md)。
 
-共享库默认在系统用户配置目录的 `gps2city/addresses.sqlite`。不同程序可设置同一个 `GPS2CITY_DB`。华为图库也可用 `--address-db` 或 `HUAWEIPHOTOS_ADDRESS_DB` 指定路径。显式使用 `--config-dir` 时默认在该目录隔离地址库。导入后自动更新当前 profile，其他 profile 可运行 `address refresh` 或等待下次 GPS 扫描。
+华为默认使用 `~/.cloudphotos/huawei/addresses.sqlite`。不同程序可设置同一个 `GPS2CITY_DB`。华为图库也可用 `--address-db` 或 `HUAWEIPHOTOS_ADDRESS_DB` 指定路径。显式使用 `--config-dir` 时默认在该目录隔离地址库。导入后自动更新当前 profile，其他 profile 可运行 `address refresh` 或等待下次 GPS 扫描。
 
 以后重复执行 `scan` 和同一条 `export --update` 即可。前者刷新本地索引，后者根据该目录的导出记录补齐文件。查询和校验可以离线运行。
 

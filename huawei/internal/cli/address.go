@@ -16,10 +16,22 @@ func (a *App) addressPath() (string, error) {
 	if a.AddressDB != "" {
 		return filepath.Abs(a.AddressDB)
 	}
-	if a.ConfigDir != "" {
-		return filepath.Abs(filepath.Join(a.ConfigDir, "addresses.sqlite"))
+	if a.ConfigDir == "" && os.Getenv("GPS2CITY_DB") != "" {
+		return gps2city.DefaultPath()
 	}
-	return gps2city.DefaultPath()
+	dir, err := a.configDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "addresses.sqlite"), nil
+}
+
+func (a *App) initAddresses(cmd *cobra.Command, db string) (int, error) {
+	root, err := a.configDir()
+	if err != nil {
+		return 0, err
+	}
+	return gps2city.InitializeWithCache(cmd.Context(), db, a.AddressFile, filepath.Join(root, "cache"))
 }
 
 func (a *App) openBook(cmd *cobra.Command, init bool) (*gps2city.Book, error) {
@@ -32,7 +44,7 @@ func (a *App) openBook(cmd *cobra.Command, init bool) (*gps2city.Book, error) {
 			return nil, apperr.Usagef("no address database at %s; run 'huawei address init'", path)
 		}
 		fmt.Fprintln(a.Err, "Initializing shared address database...", path)
-		if _, err = gps2city.Initialize(cmd.Context(), path, a.AddressFile); err != nil {
+		if _, err = a.initAddresses(cmd, path); err != nil {
 			return nil, err
 		}
 	}
@@ -77,7 +89,7 @@ func (a *App) cmdAddress() *cobra.Command {
 			n := 0
 			switch cmd.Name() {
 			case "init":
-				n, err = gps2city.Initialize(cmd.Context(), db, a.AddressFile)
+				n, err = a.initAddresses(cmd, db)
 			case "import":
 				n, err = gps2city.ImportFile(db, a.AddressFile)
 			}

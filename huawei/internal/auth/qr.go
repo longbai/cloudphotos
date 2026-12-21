@@ -60,12 +60,15 @@ func RenderQR(w io.Writer, content string) error {
 
 // TempQRPNG creates a private image for terminals too narrow to render the code.
 // The caller removes it on refresh or exit.
-func TempQRPNG(content string) (string, error) {
+func TempQRPNG(dir, content string) (string, error) {
 	data, err := qrcode.Encode(content, qrcode.Medium, 512)
 	if err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp("", "huawei-*.png")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "huawei-*.png")
 	if err != nil {
 		return "", err
 	}

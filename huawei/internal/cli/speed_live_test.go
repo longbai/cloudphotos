@@ -3,19 +3,21 @@
 package cli_test
 
 import (
+	"testing"
+	"time"
+
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
 	"github.com/longbai/cloudphotos/huawei/internal/catalog"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
-	"os"
-	"path/filepath"
-	"testing"
-	"time"
+	"github.com/longbai/cloudphotos/internal/storage"
 )
 
 func TestLiveGPSBatch(t *testing.T) {
-	d, _ := os.UserConfigDir()
-	cfg := filepath.Join(d, "huaweiphotos")
+	cfg, err := storage.Huawei.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, err := auth.Load(cfg, "default")
 	if err != nil {
 		t.Fatal(err)

@@ -107,7 +107,11 @@ func (a *App) cmdThumb() *cobra.Command {
 }
 
 func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Binding, assets []*model.Asset, scan int64, kind string) ([]thumbItem, error) {
-	dir := filepath.Join(c.Dir, "previews", kind)
+	cache := filepath.Join(c.Dir, "cache")
+	dir := filepath.Join(c.Dir, "thumbnail")
+	if kind == "large" {
+		dir = filepath.Join(cache, "large")
+	}
 	items := make([]thumbItem, len(assets))
 	var pending []int
 	for i, asset := range assets {
@@ -157,6 +161,9 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
+	if err = os.MkdirAll(cache, 0700); err != nil {
+		return nil, err
+	}
 	for len(pending) > 0 {
 		batch := pending[:min(12, len(pending))]
 		pending = pending[len(batch):]
@@ -175,7 +182,7 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 				item.Path = ""
 				continue
 			}
-			if err = savePreview(item.Path, previews[j].JPEG); err != nil {
+			if err = savePreview(cache, item.Path, previews[j].JPEG); err != nil {
 				return nil, err
 			}
 		}
@@ -183,8 +190,8 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 	return items, nil
 }
 
-func savePreview(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".preview-*")
+func savePreview(cache, path string, data []byte) error {
+	f, err := os.CreateTemp(cache, ".preview-*")
 	if err != nil {
 		return err
 	}

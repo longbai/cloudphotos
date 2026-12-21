@@ -21,7 +21,7 @@
 
 ### FR-GLB-01：全局命令行参数
 - 所有子命令统一支持 `--profile <NAME>`（默认 `default`），用于隔离不同账号或离线数据源。
-- 支持配置目录覆盖参数（如 `--config-dir <DIR>`，未指定时使用系统标准用户配置目录下的 `huaweiphotos/`），便于多环境隔离与自动化测试。
+- 支持配置目录覆盖参数（如 `--config-dir <DIR>`，未指定时使用`~/.cloudphotos/huawei/`），便于多环境隔离与自动化测试。
 - 支持统一输出格式控制：默认输出适合终端阅读的表格/文本；列表类命令支持 `--format text|json|jsonl|csv`，状态与汇总类命令支持 `--format text|json`；`--json` 作为 `--format json` 的快捷开关。
 
 ### FR-GLB-02：Profile 与数据源单向绑定

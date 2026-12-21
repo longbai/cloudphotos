@@ -5,15 +5,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
-
-	"github.com/spf13/cobra"
 
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
 	"github.com/longbai/cloudphotos/huawei/internal/catalog"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/storage"
+	"github.com/spf13/cobra"
 )
 
 func (a *App) cmdAuth() *cobra.Command {
@@ -41,6 +42,10 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !storage.ValidProfile(a.Profile) {
+				return apperr.Usagef("invalid profile name %q", a.Profile)
+			}
+			profileDir := storage.ProfileDir(cfgDir, a.Profile)
 			rawCookie := strings.TrimSpace(cookie)
 			if cookieFile != "" {
 				b, err := os.ReadFile(cookieFile)
@@ -102,7 +107,7 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 						if pngPath != "" {
 							_ = os.Remove(pngPath)
 						}
-						pngPath, err = auth.TempQRPNG(qs.QRContent)
+						pngPath, err = auth.TempQRPNG(filepath.Join(profileDir, "cache"), qs.QRContent)
 						if err != nil {
 							return err
 						}
@@ -185,13 +190,6 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 			if err := auth.Save(cfgDir, a.Profile, sess); err != nil {
 				return err
 			}
-			// Also persist cookie to ~/.huaweicloud when using the default config dir.
-			var cookieSavedPath string
-			if a.ConfigDir == "" {
-				if p, err := auth.SaveHomeCookie(a.Profile, sess.Cookie); err == nil {
-					cookieSavedPath = p
-				}
-			}
 			var summary any
 			if !skipScan {
 				fmt.Fprintln(a.Err, "Login saved. Checking cloud photos and videos...")
@@ -224,14 +222,10 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 					"scan":           summary,
 					"account":        sess.AccountLabel,
 					"base_url":       sess.BaseURL,
-					"cookie_file":    cookieSavedPath,
+					"session_file":   filepath.Join(profileDir, "session.json"),
 				})
 			}
-			if cookieSavedPath != "" {
-				fmt.Fprintf(a.Out, "Logged in profile %s as %s (cookie saved to %s)\n", a.Profile, sess.AccountLabel, cookieSavedPath)
-			} else {
-				fmt.Fprintf(a.Out, "Logged in profile %s as %s\n", a.Profile, sess.AccountLabel)
-			}
+			fmt.Fprintf(a.Out, "Logged in profile %s as %s\n", a.Profile, sess.AccountLabel)
 			return nil
 		},
 	}
@@ -309,13 +303,6 @@ func (a *App) cmdAuthLogout() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.ConfigDir == "" {
-				if sess, loadErr := auth.Load(cfgDir, a.Profile); loadErr == nil {
-					if err := auth.RemoveMatchingHomeCookie(a.Profile, sess.Cookie); err != nil {
-						return err
-					}
-				}
-			}
 			if err := auth.Delete(cfgDir, a.Profile); err != nil {
 				return err
 			}
@@ -347,12 +334,5 @@ func (a *App) persistSession(dir string, previous auth.Session, c *source.CloudC
 	if err := auth.Save(dir, a.Profile, current); err != nil {
 		fmt.Fprintln(a.Err, "warning: could not save renewed session")
 		return
-	}
-	if a.ConfigDir == "" {
-		if old, err := auth.LoadHomeCookie(a.Profile); err == nil && old == previous.Cookie {
-			if _, err := auth.SaveHomeCookie(a.Profile, cookie); err != nil {
-				fmt.Fprintln(a.Err, "warning: could not refresh home cookie")
-			}
-		}
 	}
 }

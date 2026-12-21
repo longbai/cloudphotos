@@ -16,7 +16,7 @@ HP="${CODEX_HOME:-$HOME/.codex}/skills/huaweiphotos/scripts/hp"
 
 ## 先确定请求需要什么
 
-- 查询、统计、查重、编辑预览、备份预演和校验可离线执行。已有索引时直接使用，无需登录或扫描。用户指定的 `--profile` 和 `--config-dir` 要在整个流程中保持一致。默认 Profile 是 default。多库不明确时查看 `list --json`。
+- 查询、统计、查重、编辑预览、备份预演和校验可离线执行。已有索引时直接使用，无需登录或扫描。用户指定的 `--profile` 和 `--config-dir` 要在整个流程中保持一致。默认 Profile 是 default，数据目录为 `~/.cloudphotos/huawei/`，缩略图在 `thumbnail/`，大图预览在 `cache/large/`。多库不明确时查看 `list --json`。
 - 查看 `info --json` 的 assets、photos、videos、located、addressed、gps_pending 和 last_scan。located 是有坐标的数量，addressed 是带地点名的数量。不要把索引完成、GPS 检查完成和原件备份完成混为一谈。
 - “继续下载”先核对上下文、现有进程和进度。GPS 补扫用 `scan --gps-only`，备份续传要用原目标、原筛选和原模板执行 `export --update`。不要重复启动正在运行的任务。缺少目标或无法区分时再询问。
 - 用户要求登录、刷新或续扫时，按[登录和进度](#登录和进度)执行。云端刷新和下载都依赖会话，离线目录和 ZIP 不需要账号。
@@ -54,25 +54,11 @@ HP="${CODEX_HOME:-$HOME/.codex}/skills/huaweiphotos/scripts/hp"
 
 ## 登录和进度
 
-- 整页预览已缓存时离线读取。云端命令会先复用会话。仅需诊断时用 `auth status --verify --json`。缺少会话或复核确认失效时，在用户看得到的终端执行 `auth login --skip-scan`，成功后重试原命令。仅在用户要求强制换码时加 `--qr`，提示用华为手机「设置 → 华为账号 → 扫一扫」并确认。不要让用户粘贴 Cookie，也不要复制二维码、会话或签名链接到聊天或日志。
+- 整页预览已缓存时离线读取。云端命令会先复用会话。仅需诊断时用 `auth status --verify --json`。缺少会话或复核确认失效时，在用户可见的当前终端执行 `auth login --skip-scan`，成功后重试原命令。仅在用户要求强制换码时加 `--qr`，提示用华为手机「设置 → 华为账号 → 扫一扫」并确认。不要让用户粘贴 Cookie，也不要复制二维码、会话或签名链接到聊天或日志。
 - 登录默认同步清单并补 GPS。仅登录或恢复已有任务用 `auth login --skip-scan`。只刷新清单用 `scan --skip-gps`。GPS 默认 2 路，遵守用户指定的并发数。避免无意触发耗时的全量读取或 `scan --digest`。
-- macOS 上后台命令输出对用户不可见时，用下面的方式在独立 Terminal 窗口操作。示例仅适用于用户要求默认 Profile 登录后续扫 GPS。选片时去掉后面的 scan 命令。其他任务替换为对应命令，命令中的路径和用户参数需逐个安全引用。
-
-```sh
-osascript - "$HP" <<'APPLESCRIPT'
-on run argv
-    set hpPath to quoted form of (item 1 of argv)
-    tell application "Terminal"
-        activate
-        set sessionTab to do script (hpPath & " auth login --skip-scan && " & hpPath & " scan --gps-only --gps-workers 2")
-        set number of rows of front window to 44
-        return tty of sessionTab
-    end tell
-end run
-APPLESCRIPT
-```
-
-窗口打开仅表示已启动。核对登录结果、进程和两次 `info --json` 的 gps_pending 变化后报告进度。单次 401 或退出码 3 不足以判定会话过期。超时、限流或服务端故障时保留会话，不发起扫码。二维码自动刷新，不连续发起多个登录。退出码 2 检查参数与来源能力，4 表示部分失败，5 表示校验发现差异。
+- 扫码只使用当前终端，不打开新窗口或标签页。如果后台输出对用户不可见，先给出在当前终端可直接执行的登录命令，保留原有 Profile 和配置目录参数。不要在后台启动扫码。
+- 续扫 GPS 时，核对进程和两次 `info --json` 的 gps_pending 变化后报告进度。
+- 单次 401 或退出码 3 不足以判定会话过期。超时、限流或服务端故障时保留会话，不发起扫码。二维码自动刷新，不连续发起多个登录。退出码 2 检查参数与来源能力，4 表示部分失败，5 表示校验发现差异。
 
 ## 导出原件与检查备份
 

@@ -493,7 +493,7 @@ func TestQRFailures(t *testing.T) {
 			if _, err := os.Stat(path); !ok || !os.IsNotExist(err) {
 				t.Fatal("missing image path or image not cleaned up")
 			}
-			if _, err := os.Stat(filepath.Join(cfg, "profiles", "default", "session.json")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(cfg, "session.json")); !os.IsNotExist(err) {
 				t.Fatal("saved invalid credentials")
 			}
 		})

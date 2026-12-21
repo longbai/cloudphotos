@@ -7,31 +7,31 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/storage"
 	_ "modernc.org/sqlite"
 )
 
 // TestLiveVideoGPS compares cloud fields, MP4 boxes and stored coordinates.
 // Only aggregate counts are logged. No original bytes or URLs are retained.
 func TestLiveVideoGPS(t *testing.T) {
-	dir, err := os.UserConfigDir()
+	dir, err := storage.Huawei.Dir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir = filepath.Join(dir, "huaweiphotos")
+
 	s, err := auth.Load(dir, "default")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := NewCloud(*s, nil)
 	defer c.Close()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "profiles/default/catalog.sqlite")+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "catalog.sqlite")+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}

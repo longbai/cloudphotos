@@ -10,15 +10,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go driver
-
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/storage"
+	_ "modernc.org/sqlite" // pure Go driver
 )
 
 // Source kinds a profile can be bound to.
@@ -79,30 +78,30 @@ type Catalog struct {
 	Dir     string
 }
 
-var profileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
-// ValidProfile reports whether name is an acceptable profile name.
-func ValidProfile(name string) bool { return profileRe.MatchString(name) }
-
-// ProfileDir returns the directory holding a profile's catalog.
-func ProfileDir(configDir, profile string) string {
-	return filepath.Join(configDir, "profiles", profile)
-}
-
 // ListProfiles returns the names of initialized profiles.
 func ListProfiles(configDir string) ([]string, error) {
-	ents, err := os.ReadDir(filepath.Join(configDir, "profiles"))
-	if os.IsNotExist(err) {
-		return nil, nil
+	var out []string
+	add := func(profile string) error {
+		_, err := os.Stat(filepath.Join(storage.ProfileDir(configDir, profile), "catalog.sqlite"))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err == nil {
+			out = append(out, profile)
+		}
+		return err
 	}
-	if err != nil {
+	if err := add("default"); err != nil {
 		return nil, err
 	}
-	var out []string
+	ents, err := os.ReadDir(filepath.Join(configDir, "profiles"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	for _, e := range ents {
-		if e.IsDir() && ValidProfile(e.Name()) {
-			if _, err := os.Stat(filepath.Join(configDir, "profiles", e.Name(), "catalog.sqlite")); err == nil {
-				out = append(out, e.Name())
+		if e.IsDir() && e.Name() != "default" && storage.ValidProfile(e.Name()) {
+			if err := add(e.Name()); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -112,10 +111,10 @@ func ListProfiles(configDir string) ([]string, error) {
 
 // Open opens (and with create, initializes) a profile catalog.
 func Open(configDir, profile string, create bool) (*Catalog, error) {
-	if !ValidProfile(profile) {
+	if !storage.ValidProfile(profile) {
 		return nil, apperr.Usagef("invalid profile name %q", profile)
 	}
-	dir := ProfileDir(configDir, profile)
+	dir := storage.ProfileDir(configDir, profile)
 	p := filepath.Join(dir, "catalog.sqlite")
 	if _, err := os.Stat(p); os.IsNotExist(err) {
 		if !create {

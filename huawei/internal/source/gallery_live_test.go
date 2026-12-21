@@ -6,19 +6,18 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
+	"github.com/longbai/cloudphotos/internal/storage"
 )
 
 func TestLiveGallery(t *testing.T) {
-	cfg, err := os.UserConfigDir()
+	cfg, err := storage.Huawei.Dir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := auth.Load(filepath.Join(cfg, "huaweiphotos"), "default")
+	session, err := auth.Load(cfg, "default")
 	if err != nil {
 		t.Fatal(err)
 	}

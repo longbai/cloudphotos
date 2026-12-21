@@ -17,6 +17,7 @@ import (
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/browserhttp"
 )
 
 // CloudEndpoints holds the Huawei Mobile Cloud private web gallery API paths.
@@ -85,7 +86,7 @@ func NewCloud(sess auth.Session, client *http.Client) *CloudClient {
 	return &CloudClient{
 		session:   sess,
 		endpoints: DefaultCloudEndpoints(),
-		http:      client,
+		http:      browserhttp.Client(client),
 		key:       key,
 		caps: model.Capabilities{
 			Albums:      true,

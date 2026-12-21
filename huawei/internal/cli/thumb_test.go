@@ -8,10 +8,13 @@ import (
 	"image/jpeg"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
+	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/huawei/internal/source"
 )
 
 func TestThumbFirst(t *testing.T) {
@@ -22,8 +25,11 @@ func TestThumbFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kinds []string
-	var calls int
+	var calls, preparations int
 	client := &http.Client{Transport: handlerTransport{h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.UserAgent(), "Mozilla/5.0 ") {
+			t.Error("missing browser User-Agent")
+		}
 		switch r.URL.Path {
 		case "/html/getHomeData":
 			calls++
@@ -34,6 +40,10 @@ func TestThumbFirst(t *testing.T) {
 			fmt.Fprint(w, `{"code":0,"photoNum":2,"videoNum":0,"fversion":1}`)
 		case "/album/getSimpleFile":
 			fmt.Fprint(w, `{"code":0,"fileList":[{"uniqueId":"a1","albumId":"a"},{"uniqueId":"a2","albumId":"a"}]}`)
+		case "/proxyserver/driveFileProxy/preProcess":
+			preparations++
+			w.Header().Set("Set-Cookie", "prepared=yes; Path=/")
+			fmt.Fprint(w, `{"code":0}`)
 		case "/album/queryCloudFileName", "/album/getSingleUrl":
 			var req struct {
 				FileList []struct {
@@ -60,6 +70,9 @@ func TestThumbFirst(t *testing.T) {
 			if want == 0 || req.ThumbType != "imgszexqu" || req.ThumbWidth != want || req.ThumbHeight != want || req.FileList[0].FileName == "" {
 				t.Error("unexpected preview request")
 			}
+			if req.Type == "2" && preparations != len(kinds) || req.Type == "1" && preparations != 0 {
+				t.Error("unexpected preparation order")
+			}
 			kinds = append(kinds, req.Type)
 			if len(rows) == 2 {
 				rows[0], rows[1] = rows[1], rows[0]
@@ -68,6 +81,19 @@ func TestThumbFirst(t *testing.T) {
 			w.Header().Set("Set-Cookie", "JSESSIONID=renewed; Path=/")
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "urlList": rows})
 		case "/preview/a1", "/preview/a2":
+			if r.Header.Get("CSRFToken") != "new%2Btoken" {
+				t.Error("missing updated CSRF token")
+			}
+			if len(kinds) == 2 {
+				if _, err := r.Cookie("prepared"); err != nil {
+					t.Error("missing preparation cookie")
+				}
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			if len(kinds) == 3 && preparations != 2 {
+				t.Error("retry missing preparation")
+			}
 			w.Write(buf.Bytes())
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL.Path)
@@ -102,6 +128,9 @@ func TestThumbFirst(t *testing.T) {
 		t.Fatal("wrong first page")
 	}
 	for _, row := range p.Items {
+		if filepath.Dir(row.Path) != filepath.Join(cfg, "thumbnail") {
+			t.Fatal("thumbnail outside profile")
+		}
 		if f, err := os.Stat(row.Path); err != nil || f.Mode().Perm() != 0600 {
 			t.Fatal("bad preview cache")
 		}
@@ -114,8 +143,11 @@ func TestThumbFirst(t *testing.T) {
 		t.Fatal("unscoped large preview allowed")
 	}
 	big := parse(run("thumb", "--large", "--id", p.Items[1].ID, "--json"))
-	if len(big.Items) != 1 || big.Items[0].Path == p.Items[1].Path || strings.Join(kinds, ",") != "1,2" {
+	if len(big.Items) != 1 || big.Items[0].Path == p.Items[1].Path || strings.Join(kinds, ",") != "1,2,2" {
 		t.Fatal("unexpected large preview")
+	}
+	if filepath.Dir(big.Items[0].Path) != filepath.Join(cfg, "cache", "large") {
+		t.Fatal("large preview outside cache")
 	}
 	if err := auth.Delete(cfg, "default"); err != nil {
 		t.Fatal(err)
@@ -174,5 +206,45 @@ func TestLoginReusesCookieAndRecoversOnce(t *testing.T) {
 	unavailable = true
 	if _, _, code, _ := runCLIWithHTTP(t, cfg, client, "auth", "login", "--skip-scan"); code != 1 {
 		t.Fatal("transient failure must not prompt login")
+	}
+}
+
+func TestPreviewRejectedLinkStatus(t *testing.T) {
+	for _, status := range []int{401, 403} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			var links, preps int
+			client := &http.Client{Transport: handlerTransport{h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/html/getHomeData":
+					fmt.Fprint(w, `{"code":0,"userid":"owner"}`)
+				case "/album/queryCloudFileName":
+					fmt.Fprint(w, `{"code":0,"fileList":[{"uniqueId":"id","albumId":"a","fileName":"f","size":1}]}`)
+				case "/proxyserver/driveFileProxy/preProcess":
+					preps++
+					fmt.Fprint(w, `{"code":0}`)
+				case "/album/getSingleUrl":
+					links++
+					fmt.Fprintf(w, `{"code":0,"urlList":[{"uniqueId":"id","url":"https://cloud.huawei.test/link?secret=%d"}]}`, links)
+				case "/link":
+					if r.URL.Query().Get("secret") != fmt.Sprint(links) {
+						t.Error("stale URL")
+					}
+					w.WriteHeader(status)
+				default:
+					t.Error("unexpected endpoint")
+					w.WriteHeader(500)
+				}
+			})}}
+			c := source.NewCloud(auth.Session{BaseURL: "https://cloud.huawei.test", Cookie: "session=ok"}, client)
+			defer c.Close()
+			res, err := c.Previews(t.Context(), []model.Resource{{SourceKey: c.Key(), Locator: "a|id", Size: 1}}, false)
+			if err != nil || links != 2 || preps != 1 || len(res) != 1 || res[0].Err == nil {
+				t.Fatalf("links=%d preparations=%d err=%v", links, preps, err)
+			}
+			msg := res[0].Err.Error()
+			if !strings.Contains(msg, fmt.Sprintf("HTTP %d", status)) || strings.Contains(msg, "secret") {
+				t.Error("missing HTTP status or exposed URL")
+			}
+		})
 	}
 }

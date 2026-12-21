@@ -36,6 +36,9 @@ func TestInitialize(t *testing.T) {
 	requests := 0
 	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
 		requests++
+		if !strings.HasPrefix(req.UserAgent(), "Mozilla/5.0 ") {
+			t.Fatal("missing browser User-Agent")
+		}
 		if req.URL.String() != citiesURL {
 			t.Fatalf("unexpected URL %s", req.URL)
 		}
@@ -44,7 +47,7 @@ func TestInitialize(t *testing.T) {
 	dir := t.TempDir()
 	for i, file := range []string{"a.db", "a.db", "b.db"} {
 		db := filepath.Join(dir, file)
-		n, err := initialize(context.Background(), db, "", client)
+		n, err := initialize(context.Background(), db, "", filepath.Join(dir, "cache"), client)
 		if err != nil || requests != 1 || n != []int{2, 0, 2}[i] {
 			t.Fatalf("%d %d %v", n, requests, err)
 		}

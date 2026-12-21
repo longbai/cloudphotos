@@ -103,8 +103,14 @@ func TestGalleryPageBoundaries(t *testing.T) {
 }
 
 func TestGalleryDownloadIsolation(t *testing.T) {
-	c := NewCloud(auth.Session{Cookie: "private=secret"}, &http.Client{Transport: portalTransport(func(r *http.Request) *http.Response {
+	c := NewCloud(auth.Session{Cookie: "private=secret", CSRFToken: "token"}, &http.Client{Transport: portalTransport(func(r *http.Request) *http.Response {
+		if !strings.HasPrefix(r.UserAgent(), "Mozilla/5.0 ") {
+			t.Error("missing browser User-Agent")
+		}
 		if r.URL.Hostname() == "cloud.huawei.com" {
+			if r.Header.Get("CSRFToken") != "token" {
+				t.Error("missing same-origin CSRF token")
+			}
 			if r.Header.Get("Cookie") != "private=secret" {
 				t.Fatal("missing session")
 			}

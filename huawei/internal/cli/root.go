@@ -12,11 +12,11 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/spf13/cobra"
-
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/catalog"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/storage"
+	"github.com/spf13/cobra"
 )
 
 // App holds global CLI options and I/O streams (injectable for tests).
@@ -87,11 +87,7 @@ func (a *App) configDir() (string, error) {
 	if a.ConfigDir != "" {
 		return filepath.Abs(a.ConfigDir)
 	}
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(base, "huaweiphotos"), nil
+	return storage.Huawei.Dir()
 }
 
 func (a *App) format(listAllowed bool) (string, error) {

@@ -189,7 +189,7 @@ func (c *CloudClient) openRange(ctx context.Context, res model.Resource, offset,
 			return stream, err
 		}
 		if attempt > 0 {
-			return nil, apperr.New(apperr.Login, "download authorization rejected after refreshing link; verify the cloud session")
+			return nil, apperr.New(apperr.Login, "%v after refreshing link; verify the cloud session", err)
 		}
 	}
 }
@@ -220,8 +220,12 @@ func (link originalLink) validated(digest string) (string, error) {
 	return link.URL, nil
 }
 
+func (c *CloudClient) prepareDownload(ctx context.Context) error {
+	return c.postJSON(ctx, c.endpoints.PreProcess, map[string]any{"needToSignUrl": "", "httpMethod": "GET", "generateSignFlag": false}, nil)
+}
+
 func (c *CloudClient) originalURLs(ctx context.Context, refs []galleryRef) (map[string]originalLink, error) {
-	if err := c.postJSON(ctx, c.endpoints.PreProcess, map[string]any{"needToSignUrl": "", "httpMethod": "GET", "generateSignFlag": false}, nil); err != nil {
+	if err := c.prepareDownload(ctx); err != nil {
 		return nil, err
 	}
 	var reply struct {
@@ -258,7 +262,10 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 	if err != nil || u.User != nil || u.Host == "" {
 		return nil, fmt.Errorf("invalid download URL")
 	}
-	same := u.Scheme == base.Scheme && (u.Host == base.Host || (securePortal(u) && securePortal(base) && u.Hostname() == base.Hostname()))
+	sameOrigin := func(target *url.URL) bool {
+		return target.Scheme == base.Scheme && (target.Host == base.Host || (securePortal(target) && securePortal(base) && target.Hostname() == base.Hostname()))
+	}
+	same := sameOrigin(u)
 	client := *c.gallery
 	if !same {
 		if u.Scheme != "https" {
@@ -271,6 +278,11 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 			return http.ErrUseLastResponse
 		}
 		req.Header.Del("Referer")
+		req.Header.Del("CSRFToken")
+		if !sameOrigin(req.URL) {
+			client.Jar = nil
+			req.Header.Del("Cookie")
+		}
 		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
@@ -279,6 +291,9 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 	}
 	if same {
 		req.Header.Set("Referer", c.session.BaseURL+"/home")
+		if c.session.CSRFToken != "" {
+			req.Header.Set("CSRFToken", c.session.CSRFToken)
+		}
 	}
 	if length > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
@@ -315,7 +330,7 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 		case resp.StatusCode == 429 || resp.StatusCode >= 500:
 			return nil, &cloudTempErr{msg: fmt.Sprintf("download returned HTTP %d", resp.StatusCode), retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
 		case resp.StatusCode == 401 || resp.StatusCode == 403:
-			return nil, errLinkRejected
+			return nil, fmt.Errorf("%w (HTTP %d)", errLinkRejected, resp.StatusCode)
 		case resp.StatusCode == 404:
 			return nil, ErrNotFound
 		default:

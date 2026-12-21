@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/longbai/cloudphotos/internal/browserhttp"
 )
 
 const citiesURL = "https://download.geonames.org/export/dump/cities15000.zip"
@@ -30,10 +32,15 @@ func DefaultPath() (string, error) {
 // Without a file, it prefers a cached cities15000.zip next to the database,
 // downloading it from GeoNames only if absent. Returns newly imported rows.
 func Initialize(ctx context.Context, db, file string) (int, error) {
-	return initialize(ctx, db, file, &http.Client{Timeout: 5 * time.Minute})
+	return InitializeWithCache(ctx, db, file, filepath.Dir(db))
 }
 
-func initialize(ctx context.Context, db, file string, client *http.Client) (int, error) {
+// InitializeWithCache keeps GeoNames downloads in the application's cache directory.
+func InitializeWithCache(ctx context.Context, db, file, cache string) (int, error) {
+	return initialize(ctx, db, file, cache, &http.Client{Timeout: 5 * time.Minute})
+}
+
+func initialize(ctx context.Context, db, file, cache string, client *http.Client) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -52,7 +59,7 @@ func initialize(ctx context.Context, db, file string, client *http.Client) (int,
 	if file != "" {
 		n, err = ImportFile(db, file)
 	} else {
-		file = filepath.Join(filepath.Dir(db), "cities15000.zip")
+		file = filepath.Join(cache, "cities15000.zip")
 		if _, e := os.Stat(file); os.IsNotExist(e) {
 			n, err = download(ctx, db, file, client)
 		} else {
@@ -92,7 +99,7 @@ func download(ctx context.Context, db, file string, client *http.Client) (int, e
 	if err != nil {
 		return 0, err
 	}
-	resp, err := client.Do(req)
+	resp, err := browserhttp.Client(client).Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -100,7 +107,10 @@ func download(ctx context.Context, db, file string, client *http.Client) (int, e
 	if resp.StatusCode != 200 {
 		return 0, fmt.Errorf("GeoNames HTTP %d", resp.StatusCode)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(db), ".cities-*.zip")
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		return 0, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".cities-*.zip")
 	if err != nil {
 		return 0, err
 	}

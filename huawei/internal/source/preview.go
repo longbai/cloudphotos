@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image/jpeg"
 	"io"
@@ -45,6 +46,40 @@ func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, 
 		}
 		refs[i].FileName = f.FileName
 	}
+	result, err := c.previewBatch(ctx, refs, large, false)
+	if err != nil {
+		return nil, err
+	}
+	// A download link can expire independently of the account session.
+	// Refresh only rejected links once, after both download workers finish.
+	var retry []galleryRef
+	var indices []int
+	for i, item := range result {
+		if errors.Is(item.Err, errLinkRejected) {
+			retry = append(retry, refs[i])
+			indices = append(indices, i)
+		}
+	}
+	if len(retry) > 0 && ctx.Err() == nil {
+		refreshed, err := c.previewBatch(ctx, retry, large, true)
+		for j, i := range indices {
+			if err != nil {
+				result[i].Err = fmt.Errorf("%w; preview link refresh failed: %v", result[i].Err, err)
+			} else {
+				result[i] = refreshed[j]
+			}
+		}
+	}
+	return result, nil
+}
+
+// Called under galleryMu. Keep preparation, link lookup and GETs on the same jar.
+func (c *CloudClient) previewBatch(ctx context.Context, refs []galleryRef, large, retry bool) ([]Preview, error) {
+	if large || retry {
+		if err := c.prepareDownload(ctx); err != nil {
+			return nil, err
+		}
+	}
 	kind, size := "1", 350
 	if large {
 		kind, size = "2", 1920
@@ -52,13 +87,16 @@ func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, 
 	var reply struct {
 		URLs []originalLink `json:"urlList"`
 	}
-	err = c.postJSON(ctx, c.endpoints.DownloadURL, map[string]any{"fileList": refs, "type": kind, "thumbType": "imgszexqu", "thumbWidth": size, "thumbHeight": size}, &reply)
+	err := c.postJSON(ctx, c.endpoints.DownloadURL, map[string]any{"fileList": refs, "type": kind, "thumbType": "imgszexqu", "thumbWidth": size, "thumbHeight": size}, &reply)
 	if err != nil {
 		return nil, err
 	}
-	links := map[string]string{}
+	links := make(map[string]string, len(refs))
+	for _, ref := range refs {
+		links[ref.UniqueID] = ""
+	}
 	for _, u := range reply.URLs {
-		if _, ok := files[u.UniqueID]; !ok || links[u.UniqueID] != "" {
+		if prev, ok := links[u.UniqueID]; !ok || prev != "" {
 			return nil, fmt.Errorf("mismatched preview link")
 		}
 		links[u.UniqueID] = u.URL

@@ -19,4 +19,4 @@ go build -o ./huawei/huawei ./huawei/cmd/huawei
 ./huawei/huawei --help
 ```
 
-原有华为图库索引、会话和共享地名库仍使用各自的用户配置目录。
+厂商数据按 `~/.cloudphotos/<厂商>/` 隔离。华为使用 [huawei/](huawei/README.md)，百度预留 `~/.cloudphotos/baidu/`。
