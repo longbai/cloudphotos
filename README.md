@@ -3,7 +3,7 @@ A Go CLI inspired by osxphotos for searching, organizing, exporting, and increme
 
 ## 项目目录
 
-- [huaweiphotos](huaweiphotos/) 提供华为云图库命令行工具和 [Codex 技能](huaweiphotos/skills/huaweiphotos/)。
+- [huawei](huawei/) 提供华为云图库命令行工具和 [Codex 技能](huawei/skills/huaweiphotos/)。
 - [gps2city](gps2city/) 提供离线地名查询和 GPS 反查。其他 Go 项目可导入 `github.com/longbai/cloudphotos/gps2city`。
 
 ## 构建和测试
@@ -12,8 +12,8 @@ A Go CLI inspired by osxphotos for searching, organizing, exporting, and increme
 
 ```sh
 go test ./...
-go build -o ./huaweiphotos/huaweiphotos ./huaweiphotos/cmd/huaweiphotos
-./huaweiphotos/huaweiphotos --help
+go build -o ./huawei/huawei ./huawei/cmd/huawei
+./huawei/huawei --help
 ```
 
 原有华为图库索引、会话和共享地名库仍使用各自的用户配置目录。
