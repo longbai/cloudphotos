@@ -28,7 +28,8 @@ jobs:
           go test ./...
           go build -o cloudphotos.exe ./cmd/cloudphotos
           ./cloudphotos.exe version
-          ./cloudphotos.exe apple --help
+          if [ "$RUNNER_OS" = "macOS" ]; then ./cloudphotos.exe apple --help; fi
+          ./cloudphotos.exe apple2 --help
           ./cloudphotos.exe baidu --help
           ./cloudphotos.exe huawei --help
           ./cloudphotos.exe oppo --help
