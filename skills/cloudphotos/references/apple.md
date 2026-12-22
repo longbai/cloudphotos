@@ -1,6 +1,6 @@
 # Apple 照片权限与终端预检
 
-以下命令沿用主技能的 `CP` 变量，也可直接运行 `cloudphotos`。
+严格遵守主技能的命令执行铁律：**所有命令禁止用管道符 `|`、`&&`、`;` 或多行脚本串联执行；每次只运行一条命令，确认退出码与输出 OK 后才能执行下一条。** 以下示例以 `cloudphotos` 表示可执行程序（未在 PATH 时直接调用 `"${CODEX_HOME:-$HOME/.codex}/skills/cloudphotos/scripts/run"`）。
 
 ## 必须开启的 macOS 访问权限
 
@@ -19,15 +19,15 @@
 
 ## 新开终端后的预检步骤
 
-在新开的已授权终端执行预检（存在多个 `.photoslibrary` 时加上 `-l "$LIB"`）：
+在新开的已授权终端**单独**执行以下预检命令（存在多个 `.photoslibrary` 时加上 `-l "$LIB"`），等预检返回并确认权限就绪后，再执行后续单条查询、预览或导出命令：
 
 ```sh
-"$CP" apple preflight --photokit
+cloudphotos apple preflight --photokit
 ```
 
 根据返回的 JSON 字段确认可用能力：
 
-- `database_readable: true`：可执行 `list`、`info`、`query`、`places`、`albums`、本地缓存 `thumb --local-only` 及本地已下载原件的 `export`。
+- `database_readable: true`：可逐条执行 `list`、`info`、`query`、`places`、`albums`、本地缓存 `thumb --local-only` 及本地已下载原件的 `export`。
 - `photokit_ready: true`：可通过 PhotoKit 补齐缺失预览、下载 iCloud 缺失原件（`--download-missing`）并读取智能相簿与共享相簿。
 - `active: true`：「照片」应用当前打开的正是目标图库，可执行选中项读取与定位。
 
