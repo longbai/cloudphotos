@@ -47,3 +47,4 @@ oppo-browser/
 *.sqlite-shm
 *.sqlite-wal
 session.json
+.session-*.tmp

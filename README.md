@@ -50,7 +50,7 @@ cloudphotos "$V" --profile work auth login
 cloudphotos "$V" --profile work query --address 合肥 --only-photos --count
 ```
 
-默认存储结构如下。目录按需创建，登录文件名和浏览器目录由各厂商决定。
+默认存储结构如下。目录按需创建，登录凭证保存在各自配置的 `session.json`，浏览器目录按需创建。
 
 ```text
 ~/.cloudphotos/
@@ -58,13 +58,13 @@ cloudphotos "$V" --profile work query --address 合肥 --only-photos --count
 ├── cache/
 │   └── cities15000.zip       地名数据下载缓存
 └── <厂商>/                   每个厂商独立，根目录存放 default 配置
-    ├── <会话文件>
+    ├── session.json
     ├── catalog.sqlite        图库索引
     ├── thumbnail/            缩略图
     ├── cache/large/          大图预览
     └── profiles/
         └── work/             额外配置
-            ├── <会话文件>
+            ├── session.json
             ├── catalog.sqlite
             ├── thumbnail/
             └── cache/large/
