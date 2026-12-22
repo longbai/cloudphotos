@@ -25,8 +25,8 @@ cloudphotos apple list --json
 - 云账号使用 `--profile` 选择本地配置。省略时使用 `default`，实际账号由该配置的登录会话决定。登录、查询、预览和导出全程保持 `--profile`、`--config-dir` 一致。
 - 小米单独运行 `cloudphotos xiaomi auth login`。让用户用小米手机扫描终端二维码并确认，登录后自动建立索引。不要转发二维码或会话。
 - 百度仅支持网盘根目录下 `来自: 设备名/DCIM/Camera` 的相机相册，支持全角冒号。需要登录时单独运行 `cloudphotos baidu auth login`，让用户用百度网盘 App 扫描终端中的官网二维码。仅在需要网页验证时使用 `--browser`。不要将二维码或会话复制到对话或日志。
-- Apple 在 macOS 上需要为运行终端开启「系统设置 → 隐私与安全性」中的**完全磁盘访问权限**（读 `Photos.sqlite` 与本地文件，否则报 `operation not permitted`）和**照片**权限（PhotoKit 预览与 iCloud 原件补取，否则报 `Photos access denied`），读取选中项或联动「照片」应用还需开启**自动化 → 照片**。**开启权限后必须完全退出并新开终端再执行命令**，否则旧终端会话或未授权宿主进程仍会访问失败。详见 [Apple 权限与预检](references/apple.md)。
-- 华为登录、扫描、地点反查、离线导入、续传和查重见 [华为操作](references/huawei.md)。已有索引时直接查，不要主动扫码或重复扫描。
+- Apple 在 macOS 上需要为运行终端开启「系统设置 → 隐私与安全性」中的**完全磁盘访问权限**（读 `Photos.sqlite` 与本地文件，否则报 `operation not permitted`）和**照片**权限（PhotoKit 预览与 iCloud 原件补取，否则报 `Photos access denied`），读取选中项或联动「照片」应用还需开启**自动化 → 照片**。**开启权限后必须完全退出并新开终端再执行命令**，否则旧终端会话或未授权宿主进程仍会访问失败。
+- 华为已有索引时直接查，不要主动扫码或重复扫描。需要登录时在当前终端单独运行 `cloudphotos huawei auth login`，用华为手机「设置 → 华为账号 → 扫一扫」确认，不要转发二维码或会话。
 - OPPO 先查已有索引。首次使用在 macOS 或 Linux 单独执行 `cloudphotos oppo auth login`，用 OPPO 手机扫描本机终端最新的二维码并确认，再在同一 Chrome 窗口完成相册授权。不要把二维码发到聊天或日志。仅手动登录时使用 `auth login --browser`。登录后关闭 Chrome 并自动扫描，后续用 `scan` 刷新。会话检查、扫描、预览和下载均由 Go 直接完成。保护本地 `session.json`，不要输出内容。只读网页当前数据源，优先使用列表坐标。不要索要密码、验证码或 Cookie。
 - 百度、华为、OPPO 和小米的云端索引都支持照片 EXIF。用 `query --only-photos --details --json` 查看相机、镜头和地址，`info --json` 查看 `metadata_pending`。元数据读取成功后，缺失字段留空，不再补扫。
 - 各家图库独立。单查如 `cloudphotos oppo query --address 合肥 --only-photos --json`（替换为目标厂商）。多家并查单独运行 `cloudphotos query --providers huawei,oppo --address 合肥 --count --json`，结果按厂商分组。Apple 使用系统地点索引，百度、华为、OPPO 和小米共用 `~/.cloudphotos/addresses.sqlite` 地名库。
