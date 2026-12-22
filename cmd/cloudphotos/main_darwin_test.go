@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/longbai/cloudphotos/apple/testlib"
+	"github.com/longbai/cloudphotos/apple2/testlib"
 )
 
-func TestNativeAppleProvider(t *testing.T) {
+func TestNativeApple2Provider(t *testing.T) {
 	lib := testlib.New(t, false)
 	invoke := func(op string, args ...string) string {
-		argv := append([]string{"apple", op}, args...)
+		argv := append([]string{"apple2", op}, args...)
 		return execute(t, append(argv, "--library", lib)...)
 	}
 	var data struct {
@@ -52,11 +52,11 @@ func TestNativeAppleProvider(t *testing.T) {
 			t.Fatal(err, s)
 		}
 	}
-	if s := execute(t, "apple", "verify", dest, "--json"); !json.Valid([]byte(s)) {
+	if s := execute(t, "apple2", "verify", dest, "--json"); !json.Valid([]byte(s)) {
 		t.Fatal(s)
 	}
 	var out bytes.Buffer
-	if run(context.Background(), []string{"apple", "query", "--config-dir", "other"}, &out, &out) == 0 {
-		t.Error("apple accepted --config-dir")
+	if run(context.Background(), []string{"apple2", "query", "--config-dir", "other"}, &out, &out) == 0 {
+		t.Error("apple2 accepted --config-dir")
 	}
 }

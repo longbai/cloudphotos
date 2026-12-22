@@ -81,8 +81,8 @@ func TestDispatch(t *testing.T) {
 	}
 	if runtime.GOOS != "darwin" {
 		var out bytes.Buffer
-		if run(context.Background(), []string{"apple", "--help"}, &out, &out) == 0 {
-			t.Fatal("non-darwin builds must not register native apple provider")
+		if run(context.Background(), []string{"apple2", "--help"}, &out, &out) == 0 {
+			t.Fatal("non-darwin builds must not register native apple2 provider")
 		}
 	}
 	if result := execute(t, "completion", "zsh"); !strings.Contains(result, "cloudphotos") {

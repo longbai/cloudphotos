@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/longbai/cloudphotos/apple2"
+	"github.com/longbai/cloudphotos/apple"
 	"github.com/longbai/cloudphotos/baidu"
 	"github.com/longbai/cloudphotos/huawei"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
@@ -21,13 +21,13 @@ import (
 func command(out, log io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple, Baidu, Huawei, OPPO and Xiaomi photos",
-		Example:      "  cloudphotos apple2 query --place Beijing --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place Beijing --only-photos --limit 12 --json\n  cloudphotos apple2 export DEST --id ID --original-only",
+		Example:      "  cloudphotos apple query --place Beijing --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place Beijing --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only",
 		SilenceUsage: true, SilenceErrors: true,
 	}
 	root.SetOut(out)
 	root.SetErr(log)
 	providers := map[string]commandFactory{
-		"apple2": apple2.Command,
+		"apple":  apple.Command,
 		"baidu":  baidu.Command,
 		"huawei": huawei.Command,
 		"oppo":   oppo.Command,
@@ -63,7 +63,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) int {
 
 func main() {
 	ctx := context.Background()
-	if len(os.Args) > 1 && (os.Args[1] == "apple2" || os.Args[1] == "baidu" || os.Args[1] == "huawei" || os.Args[1] == "oppo" || os.Args[1] == "xiaomi" || os.Args[1] == "query") {
+	if len(os.Args) > 1 && (os.Args[1] == "apple" || os.Args[1] == "baidu" || os.Args[1] == "huawei" || os.Args[1] == "oppo" || os.Args[1] == "xiaomi" || os.Args[1] == "query") {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
