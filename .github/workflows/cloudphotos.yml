@@ -2,6 +2,9 @@ name: Cloudphotos Go tests
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     strategy:
@@ -26,4 +29,7 @@ jobs:
           go build -o cloudphotos.exe ./cmd/cloudphotos
           ./cloudphotos.exe version
           ./cloudphotos.exe apple --help
+          ./cloudphotos.exe baidu --help
           ./cloudphotos.exe huawei --help
+          ./cloudphotos.exe oppo --help
+          ./cloudphotos.exe xiaomi --help
