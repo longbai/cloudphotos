@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -73,7 +74,15 @@ func Open(dest string, create, readOnly bool) (*Manifest, error) {
 			return nil, err
 		}
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(p)}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return nil, err
+	}
+	slash := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	u := url.URL{Scheme: "file", Path: slash}
 	dsn := u.String() + "?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)"
 	if readOnly {
 		dsn = u.String() + "?mode=ro&_pragma=busy_timeout(10000)"

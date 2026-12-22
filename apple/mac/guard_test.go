@@ -3,10 +3,14 @@ package mac
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestLibraryIdentity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("lsof output uses POSIX paths")
+	}
 	database := func() string {
 		dir := filepath.Join(t.TempDir(), "album photos.photoslibrary", "database")
 		if err := os.MkdirAll(dir, 0700); err != nil {

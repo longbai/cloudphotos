@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -151,7 +152,7 @@ func TestThumbFirst(t *testing.T) {
 		if filepath.Dir(row.Path) != filepath.Join(cfg, "thumbnail") {
 			t.Fatal("thumbnail outside profile")
 		}
-		if f, err := os.Stat(row.Path); err != nil || f.Mode().Perm() != 0600 {
+		if f, err := os.Stat(row.Path); err != nil || (runtime.GOOS != "windows" && f.Mode().Perm() != 0600) {
 			t.Fatal("bad preview cache")
 		}
 	}
