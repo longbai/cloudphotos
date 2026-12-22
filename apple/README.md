@@ -161,7 +161,7 @@ cloudphotos apple compare "$LIB" /Volumes/Backup/Photos.photoslibrary --json
 ## 缩略图和大图预览
 
 ```sh
-cloudphotos apple some --place 合肥 --place 合肥市 --place Hefei --only-photos --limit 12 --json
+cloudphotos apple some --place 北京 --place 北京市 --place Beijing --only-photos --limit 12 --json
 cloudphotos apple thumb --local-only --offset 12 --limit 12 --json
 cloudphotos apple thumb --large --id "$ID" --json
 ```
@@ -177,7 +177,7 @@ cloudphotos apple thumb --large --id "$ID" --json
 只要照片主原件时，用 `--only-photos --original-only`。保留原始格式和字节，跳过编辑版、实况视频和 RAW 附件。需要从 iCloud 补取原件时加 `--download-missing`。地名以 `places` 输出为准。
 
 ```sh
-cloudphotos apple export ~/Pictures/Hefei/Apple --place 合肥 --place 合肥市 --place Hefei --only-photos --original-only --download-missing
+cloudphotos apple export ~/Pictures/Beijing/Apple --place 北京 --place 北京市 --place Beijing --only-photos --original-only --download-missing
 ```
 
 ```sh
@@ -258,4 +258,4 @@ OSXPHOTOS_TESTS=/absolute/path/to/osxphotos/tests go test ./apple/cli -run TestU
 
 ## 地点查询
 
-`cloudphotos apple query --address 合肥 --only-photos --json` 精确匹配系统图库索引的地名或国家。按子串查找时改用 `--place`。Apple 不需要下载地名库。
+`cloudphotos apple query --address 北京 --only-photos --json` 精确匹配系统图库索引的地名或国家。按子串查找时改用 `--place`。Apple 不需要下载地名库。

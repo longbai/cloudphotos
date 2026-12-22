@@ -30,8 +30,8 @@ cloudphotos oppo --help
 Apple 读取系统 Photos 图库和原生地点索引。华为和 OPPO 分别读取 `~/.cloudphotos/huawei/catalog.sqlite` 和 `~/.cloudphotos/oppo/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
 
 ```sh
-cloudphotos oppo query --address 合肥 --only-photos --count --json
-cloudphotos query --providers apple,huawei,oppo --address 合肥 --only-photos --count --json
+cloudphotos oppo query --address 北京 --only-photos --count --json
+cloudphotos query --providers apple,huawei,oppo --address 北京 --only-photos --count --json
 ```
 
 `--address` 精确匹配地点或国家，`--place` 匹配地名子串。并发命令只读取所选厂商的默认图库，结果按厂商分组，`--limit` 对每家分别生效。某个图库不可用时，其他结果仍会返回，错误写入标准错误，退出码为 4。
@@ -42,12 +42,12 @@ cloudphotos query --providers apple,huawei,oppo --address 合肥 --only-photos -
 
 `--profile` 选择当前云厂商下的一套本地配置，包括登录会话、图库索引和预览缓存。省略参数等同于 `--profile default`。`default` 是本地配置名，实际账号取决于你登录时使用的账号。切换到其他配置后，下次省略参数仍会使用 `default`。
 
-同一厂商的不同账号请分别指定配置名。下面用 `work` 登录第二个账号并统计在合肥拍摄的照片。将 `V` 设为使用的云厂商命令名，查询、预览和导出时沿用登录时的配置名。
+同一厂商的不同账号请分别指定配置名。下面用 `work` 登录第二个账号并统计在北京拍摄的照片。将 `V` 设为使用的云厂商命令名，查询、预览和导出时沿用登录时的配置名。
 
 ```sh
 V=oppo
 cloudphotos "$V" --profile work auth login
-cloudphotos "$V" --profile work query --address 合肥 --only-photos --count
+cloudphotos "$V" --profile work query --address 北京 --only-photos --count
 ```
 
 默认存储结构如下。目录按需创建，登录凭证保存在各自配置的 `session.json`，浏览器目录按需创建。
@@ -80,9 +80,9 @@ cloudphotos huawei list --json
 
 V=apple  # 或 huawei、oppo
 cloudphotos "$V" info --json
-cloudphotos "$V" query --place 合肥 --only-photos --count --json
-cloudphotos "$V" query --place 合肥 --from 2025-01-01 --before 2026-01-01 --limit 12 --json
-cloudphotos "$V" thumb --place 合肥 --only-photos --limit 12 --offset 0 --json
+cloudphotos "$V" query --place 北京 --only-photos --count --json
+cloudphotos "$V" query --place 北京 --from 2025-01-01 --before 2026-01-01 --limit 12 --json
+cloudphotos "$V" thumb --place 北京 --only-photos --limit 12 --offset 0 --json
 cloudphotos "$V" thumb --large --id "$ID" --json
 cloudphotos "$V" export "$DEST" --id "$ID" --original-only --dry-run --json
 ```

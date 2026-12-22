@@ -108,7 +108,7 @@ cloudphotos huawei address refresh --profile other
 只要照片主原件时，用 `--only-photos --original-only`。保留原始格式和字节，跳过编辑版、实况视频和 RAW 附件。原件质量无法确认时报告失败。导出目录仍保留本地校验清单。
 
 ```sh
-cloudphotos huawei export ~/Pictures/Hefei/Huawei --place 合肥 --place Hefei --only-photos --original-only
+cloudphotos huawei export ~/Pictures/Beijing/Huawei --place 北京 --place Beijing --only-photos --original-only
 ```
 
 以后重复执行同一条 `export --update` 即可检查云端更新并补齐文件。校验可以离线运行。
