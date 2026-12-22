@@ -41,10 +41,13 @@ func (o Advanced) extraMatches(a Asset) bool {
 	if o.Rating != nil && a.Rating != *o.Rating {
 		return false
 	}
-	if o.Year != 0 && a.Date.Year() != o.Year || !o.AddedAfter.IsZero() && a.Added.Before(o.AddedAfter) || !o.AddedBefore.IsZero() && (a.Added.IsZero() || !a.Added.Before(o.AddedBefore)) {
+	if o.Year != 0 && (a.Date.IsZero() || a.Date.Year() != o.Year) || !o.AddedAfter.IsZero() && a.Added.Before(o.AddedAfter) || !o.AddedBefore.IsZero() && (a.Added.IsZero() || !a.Added.Before(o.AddedBefore)) {
 		return false
 	}
 	if o.FromTime != "" || o.ToTime != "" {
+		if a.Date.IsZero() {
+			return false
+		}
 		t := a.Date.Format("15:04:05")
 		if t < o.FromTime || o.ToTime != "" && t > o.ToTime {
 			return false

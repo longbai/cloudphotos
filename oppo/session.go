@@ -93,7 +93,7 @@ func Logout(dir string) error {
 	if err := os.Remove(filepath.Join(dir, sessionFile)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.RemoveAll(filepath.Join(dir, "qr", "oppo-browser")); err != nil {
+	if err := os.RemoveAll(filepath.Join(dir, "qr")); err != nil {
 		return err
 	}
 	return os.RemoveAll(filepath.Join(dir, "oppo-browser"))

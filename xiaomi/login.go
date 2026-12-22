@@ -173,6 +173,13 @@ func (c *client) poll(ctx context.Context, lp string) (session, error) {
 			return session{}, errors.New("Xiaomi requires additional verification; complete verification in Xiaomi Account settings first")
 		}
 		if reply.Code != nil && *reply.Code != 0 {
+			if *reply.Code == 70016 {
+				// Long-poll keep-alive timeout; keep polling within the QR window.
+				continue
+			}
+			if *reply.Code == 70008 {
+				return session{}, context.DeadlineExceeded
+			}
 			return session{}, fmt.Errorf("Xiaomi QR sign-in incomplete (code %d)", *reply.Code)
 		}
 		if reply.Location != "" {

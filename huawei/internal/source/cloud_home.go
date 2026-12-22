@@ -117,6 +117,8 @@ func initCloudHome(ctx context.Context, client *http.Client) error {
 
 // SessionCredentials includes cookies renewed by the verified portal response.
 func (c *CloudClient) SessionCredentials() (string, string) {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
 	return c.session.Cookie, c.session.CSRFToken
 }
 
@@ -129,25 +131,28 @@ func (c *CloudClient) VerifySession(ctx context.Context) (*CloudUser, error) {
 }
 
 func (c *CloudClient) verifySession(ctx context.Context, bootstrap bool) (*CloudUser, error) {
-	u, err := url.Parse(c.session.BaseURL + c.endpoints.UserInfo)
+	c.sessionMu.Lock()
+	sess := c.session
+	c.sessionMu.Unlock()
+	u, err := url.Parse(sess.BaseURL + c.endpoints.UserInfo)
 	if err != nil {
 		return nil, err
 	}
 	jar, _ := cookiejar.New(nil)
-	req := http.Request{Header: http.Header{"Cookie": {c.session.Cookie}}}
+	req := http.Request{Header: http.Header{"Cookie": {sess.Cookie}}}
 	cookies := req.Cookies()
 	for _, cookie := range cookies {
 		cookie.Path = "/"
 	}
 	jar.SetCookies(u, cookies)
-	csrf := c.session.CSRFToken
+	csrf := sess.CSRFToken
 	if csrf == "" {
-		csrf = auth.ExtractCSRF(c.session.Cookie)
+		csrf = auth.ExtractCSRF(sess.Cookie)
 	}
 	client := c.withJar(jar)
 	// Repeat the portal bootstrap once using the original stored session.
 	// Never forward cookies for a custom origin to the default portal.
-	if bootstrap && c.session.BaseURL == auth.DefaultBaseURL {
+	if bootstrap && sess.BaseURL == auth.DefaultBaseURL {
 		if err := initCloudHome(ctx, client); err != nil {
 			return nil, err
 		}
@@ -155,7 +160,7 @@ func (c *CloudClient) verifySession(ctx context.Context, bootstrap bool) (*Cloud
 			csrf = refreshed
 		}
 	}
-	resp, err := portalPost(ctx, client, c.session.BaseURL, c.endpoints.UserInfo, csrf)
+	resp, err := portalPost(ctx, client, sess.BaseURL, c.endpoints.UserInfo, csrf)
 	if err != nil {
 		return nil, err
 	}
@@ -173,8 +178,8 @@ func (c *CloudClient) verifySession(ctx context.Context, bootstrap bool) (*Cloud
 	if strings.TrimSpace(uid) == "" {
 		return nil, apperr.New(apperr.Login, "cloud session did not return a user identity")
 	}
-	if c.session.AccountID != "" && uid != c.session.AccountID {
-		return nil, apperr.New(apperr.Login, "cloud session belongs to a different account")
+	if sess.AccountID != "" && uid != sess.AccountID {
+		return nil, apperr.New(apperr.Mismatch, "cloud session belongs to a different account")
 	}
 	label := resp.AccountName
 	if label == "" {
@@ -183,14 +188,18 @@ func (c *CloudClient) verifySession(ctx context.Context, bootstrap bool) (*Cloud
 	if label == "" {
 		label = uid
 	}
-	c.session.Cookie = jarCookieHeader(jar, u.String())
-	c.session.CSRFToken = csrf
+	newCookie := jarCookieHeader(jar, u.String())
+	newCSRF := csrf
 	for _, cookie := range jar.Cookies(u) {
 		if cookie.Name == "shareToken" {
-			c.session.CSRFToken = cookie.Value
+			newCSRF = cookie.Value
 			break
 		}
 	}
+	c.sessionMu.Lock()
+	c.session.Cookie = newCookie
+	c.session.CSRFToken = newCSRF
+	c.sessionMu.Unlock()
 	return &CloudUser{UserID: uid, AccountLabel: auth.MaskAccount(label)}, nil
 }
 

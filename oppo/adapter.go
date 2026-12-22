@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/longbai/cloudphotos/internal/cloud"
@@ -49,7 +51,7 @@ func pageCursor(p Page, seen map[string]bool) (string, error) {
 func (o *CloudClient) Warnings() []string { return nil }
 
 func (o *CloudClient) Capabilities(context.Context) (model.Capabilities, error) {
-	return model.Capabilities{Albums: true, CaptureTime: true, Quality: true}, nil
+	return model.Capabilities{Albums: true, CaptureTime: true, Location: true, Places: true, Quality: true}, nil
 }
 
 func (o *CloudClient) ListAlbums(ctx context.Context) ([]model.Album, error) {
@@ -152,7 +154,7 @@ func (o *CloudClient) ListAssets(ctx context.Context, cursor string) ([]model.As
 				t = time.Unix(*f.Taken, 0)
 			}
 			a.TakenLocal = t.Format("2006-01-02T15:04:05")
-			a.TakenOffset = t.Format("Z07:00")
+			a.TakenOffset = t.Format("-07:00")
 		} else if _, err := time.Parse(time.DateOnly, f.Date); err == nil {
 			a.TakenLocal = f.Date + "T00:00:00"
 		}
@@ -195,15 +197,22 @@ func (o *CloudClient) OpenStream(ctx context.Context, r model.Resource, offset i
 }
 
 func (o *CloudClient) Previews(ctx context.Context, rs []model.Resource, large bool) ([]cloud.Preview, error) {
-
 	out := make([]cloud.Preview, len(rs))
 	for i, r := range rs {
-		ref, err := o.ref(r)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		ref, err := o.ref(r)
+		if err != nil {
+			out[i].Err = err
+			continue
+		}
 		p := &out[i]
-		if p.Data, p.Err = o.Preview(ctx, ref, large); p.Err == nil {
+		p.Data, p.Err = o.Preview(ctx, ref, large)
+		if errors.Is(p.Err, ErrLogin) {
+			return nil, apperr.Wrap(apperr.Login, p.Err)
+		}
+		if p.Err == nil {
 			p.Err = cloud.ValidateJPEG(p.Data, 32e6)
 		}
 	}
@@ -228,6 +237,7 @@ func (o *CloudClient) metadata(ctx context.Context, r model.Resource) source.Met
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var prefix []byte
+	ext := strings.ToLower(path.Ext(r.Name))
 	if r.Size <= 0 {
 		prefix, r.Size, err = o.ReadRange(ctx, ref, 0, source.MetadataWindow)
 		if err != nil {
@@ -237,7 +247,10 @@ func (o *CloudClient) metadata(ctx context.Context, r model.Resource) source.Met
 			if ref.Media == 3 || len(prefix) == 0 {
 				return source.MetadataReading{Err: errors.New("unknown OPPO media size")}
 			}
-			r.Size = int64(len(prefix))
+		}
+	} else if ext == ".heic" || ext == ".heif" {
+		if data, size, e := o.ReadRange(ctx, ref, 0, min(r.Size, source.MetadataWindow)); e == nil && (size < 0 || size == r.Size) {
+			prefix = data
 		}
 	}
 	fetch := func(start, n int64) ([]byte, error) {
@@ -245,10 +258,13 @@ func (o *CloudClient) metadata(ctx context.Context, r model.Resource) source.Met
 			return prefix[start : start+n], nil
 		}
 		b, size, err := o.ReadRange(ctx, ref, start, n)
-		if err == nil && (int64(len(b)) != n || size >= 0 && size != r.Size) {
+		if err == nil && (int64(len(b)) != n || r.Size > 0 && size >= 0 && size != r.Size) {
 			err = errors.New("OPPO media size changed during scan")
 		}
 		return b, err
+	}
+	if r.Size <= 0 {
+		return source.MetadataReading{Err: errors.New("unknown OPPO media size")}
 	}
 	return source.ReadMetadata(r, fetch)
 }

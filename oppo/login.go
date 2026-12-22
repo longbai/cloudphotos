@@ -17,6 +17,8 @@ type qrLogin struct {
 	showBrowser, checked bool
 	scannedAt            time.Time
 	probe, probeSession  string
+	frameID              string
+	frameContextID       int
 	render               func(string) error
 	last                 string
 	status               string
@@ -58,11 +60,15 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 		if !strings.HasPrefix(child.Frame.URL, "https://id.oppo.com/") && !strings.HasPrefix(child.Frame.URL, "https://id.heytap.com/") {
 			continue
 		}
-		var world struct{ ExecutionContextID int }
-		if err := b.Call(ctx, "Page.createIsolatedWorld", map[string]any{"frameId": child.Frame.ID, "worldName": "cloudphotosLogin"}, &world); err != nil {
-			return nil
+		if q.frameID != child.Frame.ID || q.frameContextID == 0 {
+			var world struct{ ExecutionContextID int }
+			if err := b.Call(ctx, "Page.createIsolatedWorld", map[string]any{"frameId": child.Frame.ID, "worldName": "cloudphotosLogin"}, &world); err != nil {
+				return nil
+			}
+			q.frameID = child.Frame.ID
+			q.frameContextID = world.ExecutionContextID
 		}
-		params["contextId"] = world.ExecutionContextID
+		params["contextId"] = q.frameContextID
 		break
 	}
 	var res struct {
@@ -75,6 +81,7 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 		}
 	}
 	if err := b.Call(ctx, "Runtime.evaluate", params, &res); err != nil {
+		q.frameID, q.frameContextID = "", 0
 		return nil
 	}
 	v := res.Result.Value
@@ -157,6 +164,9 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 	q.shownAt, q.expiredAt = time.Now(), time.Time{}
 	q.scannedAt = time.Time{}
 	q.checked = false
+	if q.probe != "" {
+		_ = b.Call(ctx, "Target.closeTarget", map[string]any{"targetId": q.probe}, nil)
+	}
 	q.probe, q.probeSession = "", ""
 	q.last = payload
 	return q.render(payload)

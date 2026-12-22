@@ -12,18 +12,50 @@ import (
 )
 
 // Previews requests the web gallery's list or LCD rendition, never type 0.
-// Preserve input order even when Huawei returns links out of order.
+// Preserve input order and per-item errors even when Huawei returns links out of order.
 func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, large bool) ([]cloud.Preview, error) {
-	if len(resources) == 0 || len(resources) > 12 {
-		return nil, fmt.Errorf("expected 1 to 12 preview resources")
+	out := make([]cloud.Preview, len(resources))
+	if len(resources) == 0 {
+		return out, nil
 	}
-	refs := make([]galleryRef, len(resources))
+	const maxBatch = 12
+	for start := 0; start < len(resources); start += maxBatch {
+		end := min(start+maxBatch, len(resources))
+		part, err := c.previewsChunk(ctx, resources[start:end], large)
+		if err != nil {
+			return nil, err
+		}
+		copy(out[start:end], part)
+	}
+	return out, nil
+}
+
+func (c *CloudClient) previewsChunk(ctx context.Context, resources []model.Resource, large bool) ([]cloud.Preview, error) {
+	result := make([]cloud.Preview, len(resources))
+	var refs []galleryRef
+	var refIdx []int
+	seen := map[string]int{}
+	indexMap := make([]int, len(resources))
+	for i := range indexMap {
+		indexMap[i] = -1
+	}
 	for i, r := range resources {
 		album, id, ok := strings.Cut(r.Locator, "|")
 		if !ok || album == "" || id == "" || r.SourceKey != c.key {
-			return nil, fmt.Errorf("invalid preview resource")
+			result[i].Err = fmt.Errorf("invalid preview resource")
+			continue
 		}
-		refs[i] = galleryRef{AlbumID: album, UniqueID: id}
+		if pos, dup := seen[id]; dup {
+			indexMap[i] = pos
+			continue
+		}
+		seen[id] = len(refs)
+		indexMap[i] = len(refs)
+		refs = append(refs, galleryRef{AlbumID: album, UniqueID: id})
+		refIdx = append(refIdx, i)
+	}
+	if len(refs) == 0 {
+		return result, nil
 	}
 	c.galleryMu.Lock()
 	defer c.galleryMu.Unlock()
@@ -31,14 +63,35 @@ func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, 
 	if err != nil {
 		return nil, err
 	}
-	for i, ref := range refs {
-		f, r := files[ref.UniqueID], resources[i]
-		if r.Size >= 0 && *f.Size != r.Size || r.SHA256 != "" && !strings.EqualFold(f.SHA256, r.SHA256) {
-			return nil, fmt.Errorf("cloud file changed; rescan before previewing")
+	var active []galleryRef
+	activePos := map[int]int{}
+	for k, ref := range refs {
+		r := resources[refIdx[k]]
+		f, ok := files[ref.UniqueID]
+		if !ok {
+			for i, pos := range indexMap {
+				if pos == k {
+					result[i].Err = fmt.Errorf("preview resource not found")
+				}
+			}
+			continue
 		}
-		refs[i].FileName = f.FileName
+		if r.Size >= 0 && *f.Size != r.Size || r.SHA256 != "" && !strings.EqualFold(f.SHA256, r.SHA256) {
+			for i, pos := range indexMap {
+				if pos == k {
+					result[i].Err = fmt.Errorf("cloud file changed; rescan before previewing")
+				}
+			}
+			continue
+		}
+		ref.FileName = f.FileName
+		activePos[k] = len(active)
+		active = append(active, ref)
 	}
-	result, err := c.previewBatch(ctx, refs, large, false)
+	if len(active) == 0 {
+		return result, nil
+	}
+	batchRes, err := c.previewBatch(ctx, active, large, false)
 	if err != nil {
 		return nil, err
 	}
@@ -46,9 +99,9 @@ func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, 
 	// Refresh only rejected links once, after both download workers finish.
 	var retry []galleryRef
 	var indices []int
-	for i, item := range result {
+	for i, item := range batchRes {
 		if errors.Is(item.Err, errLinkRejected) {
-			retry = append(retry, refs[i])
+			retry = append(retry, active[i])
 			indices = append(indices, i)
 		}
 	}
@@ -56,10 +109,15 @@ func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, 
 		refreshed, err := c.previewBatch(ctx, retry, large, true)
 		for j, i := range indices {
 			if err != nil {
-				result[i].Err = fmt.Errorf("%w; preview link refresh failed: %v", result[i].Err, err)
+				batchRes[i].Err = fmt.Errorf("%w; preview link refresh failed: %v", batchRes[i].Err, err)
 			} else {
-				result[i] = refreshed[j]
+				batchRes[i] = refreshed[j]
 			}
+		}
+	}
+	for i, k := range indexMap {
+		if pos, ok := activePos[k]; ok {
+			result[i] = batchRes[pos]
 		}
 	}
 	return result, nil

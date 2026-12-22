@@ -16,6 +16,7 @@ import (
 	"github.com/longbai/cloudphotos/apple/photos"
 	"github.com/longbai/cloudphotos/internal/clioutput"
 	"github.com/longbai/cloudphotos/internal/cloud"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/storage"
 )
@@ -51,7 +52,10 @@ func thumbnails(root, db string, o options, offset int, large, localOnly bool, f
 	items := make([]thumbItem, 0, len(page))
 	failed := 0
 	for _, a := range page {
-		item := thumbItem{ID: a.UUID, Name: a.Filename, Type: "photo", Taken: a.Date.Format(time.RFC3339)}
+		item := thumbItem{ID: a.UUID, Name: a.Filename, Type: "photo"}
+		if !a.Date.IsZero() {
+			item.Taken = a.Date.Format(time.RFC3339)
+		}
 		if a.Movie {
 			item.Type = "video"
 		}
@@ -81,7 +85,7 @@ func thumbnails(root, db string, o options, offset int, large, localOnly bool, f
 		}
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d previews unavailable", failed)
+		return apperr.New(apperr.Partial, "%d previews unavailable", failed)
 	}
 	return nil
 }

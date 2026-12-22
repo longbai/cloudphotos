@@ -174,7 +174,7 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 					return apperr.Usagef("profile %q is bound to a %s source; use another --profile for cloud", a.Profile, b.Kind)
 				}
 				acctHash := auth.AccountHash(user.UserID)
-				if len(b.Paths) > 0 && b.Paths[0] != acctHash {
+				if len(b.Paths) != 1 || b.Paths[0] != acctHash {
 					return apperr.Usagef("profile %q is bound to a different Huawei Cloud account; use another --profile", a.Profile)
 				}
 			}

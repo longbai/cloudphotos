@@ -4,6 +4,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/longbai/cloudphotos/internal/gallery/catalog"
@@ -13,6 +14,9 @@ import (
 // Uses an already published cloud snapshot. Limit disk and network usage,
 // keep account data out of test output and remove samples on test exit.
 func TestLiveGalleryExport(t *testing.T) {
+	if os.Getenv("CLOUDPHOTOS_TEST_HUAWEI") != "1" {
+		t.Skip("set CLOUDPHOTOS_TEST_HUAWEI=1 for live Huawei tests")
+	}
 	cfg, err := storage.Huawei.Dir()
 	if err != nil {
 		t.Fatal(err)

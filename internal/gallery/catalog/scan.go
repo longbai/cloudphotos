@@ -100,10 +100,7 @@ func (c *Catalog) Scan(ctx context.Context, src source.Source, digest bool, prog
 			if isCloud {
 				p, hit := previous[metadataKey(&assets[i])]
 				assets[i].GPSFromListing = source.ValidGPS(assets[i].Latitude, assets[i].Longitude)
-				// Listing coordinates belong to the current listing, never the cached file.
-				if p.fromListing {
-					p.lat, p.lon = nil, nil
-				}
+				// Once a file version's metadata is recorded, reuse it without re-probing.
 				assets[i].MetadataPending = !hit && (assets[i].Type == model.TypePhoto || !assets[i].GPSFromListing)
 				applyMetadata(&assets[i], p)
 			} else {

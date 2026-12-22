@@ -21,16 +21,26 @@ type gallery struct {
 	*client
 	key           string
 	media         *http.Client
+	closeIdle     func()
 	albums        []model.Album
 	current, page int
 	resources     map[string]model.Resource
+	albumIDs      map[string][]string
+	seenInAlbum   map[string]bool
+	pageStarts    map[string]bool
 	links         map[string]thumbnails
+	fetchedPages  map[string]bool
 }
 
 var _ source.IndexedClient = (*gallery)(nil)
 
-func (g *gallery) Key() string        { return g.key }
-func (g *gallery) Close() error       { return nil }
+func (g *gallery) Key() string { return g.key }
+func (g *gallery) Close() error {
+	if g.closeIdle != nil {
+		g.closeIdle()
+	}
+	return nil
+}
 func (g *gallery) Warnings() []string { return nil }
 func (g *gallery) Capabilities(context.Context) (model.Capabilities, error) {
 	return model.Capabilities{Albums: true, CaptureTime: true, Location: true, Places: true, Range: true, Quality: true}, nil
@@ -85,6 +95,9 @@ func (g *gallery) ListAlbums(ctx context.Context) ([]model.Album, error) {
 	}
 	g.current, g.page = 0, 0
 	g.resources = make(map[string]model.Resource)
+	g.albumIDs = make(map[string][]string)
+	g.seenInAlbum = make(map[string]bool)
+	g.pageStarts = make(map[string]bool)
 	g.albums = nil
 	seen := map[string]bool{}
 	for _, v := range data.Albums {
@@ -150,9 +163,20 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 		return nil, "", nil
 	}
 	album := g.albums[g.current].ID
+	if g.page == 0 {
+		g.seenInAlbum = make(map[string]bool)
+		g.pageStarts = make(map[string]bool)
+	}
 	data, err := g.list(ctx, album, g.page)
 	if err != nil {
 		return nil, "", err
+	}
+	if len(data.Galleries) > 0 {
+		startKey := album + ":" + data.Galleries[0].ID.String()
+		if g.pageStarts[startKey] {
+			return nil, "", errors.New("Xiaomi album pagination stalled")
+		}
+		g.pageStarts[startKey] = true
 	}
 	var out []model.Asset
 	for _, v := range data.Galleries {
@@ -160,9 +184,10 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 		if !validID(id) || v.Size <= 0 || !source.ValidRel(v.FileName) || path.Base(v.FileName) != v.FileName {
 			return nil, "", errors.New("invalid Xiaomi photo entry")
 		}
-		if _, exists := g.resources[id]; exists {
-			return nil, "", errors.New("duplicate Xiaomi photo during pagination")
+		if g.seenInAlbum[id] {
+			continue
 		}
+		g.seenInAlbum[id] = true
 		kind := source.MediaType(v.FileName)
 		if kind == "" {
 			switch v.Type {
@@ -180,8 +205,16 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 		}
 		// Keep the page hint for preview lookups. Signed links never enter SQLite.
 		r := model.Resource{Role: model.RoleOriginal, Name: v.FileName, Size: v.Size, Quality: model.QualityOriginal, SourceKey: g.key, Version: version, Locator: fmt.Sprintf("%s/%d/%s", album, g.page, id)}
-		g.resources[id] = r
-		a := model.Asset{ID: id, Name: r.Name, Type: kind, SourceKey: g.key, AlbumIDs: []string{album}, Resources: []model.Resource{r}}
+		if existing, exists := g.resources[id]; exists {
+			r = existing
+		} else {
+			g.resources[id] = r
+		}
+		if g.albumIDs == nil {
+			g.albumIDs = make(map[string][]string)
+		}
+		g.albumIDs[id] = append(g.albumIDs[id], album)
+		a := model.Asset{ID: id, Name: r.Name, Type: kind, SourceKey: g.key, AlbumIDs: append([]string(nil), g.albumIDs[id]...), Resources: []model.Resource{r}}
 		x := v.ExifInfo
 		if dt, e := time.Parse("2006:01:02 15:04:05", x.DateTime); e == nil {
 			a.TakenLocal = dt.Format("2006-01-02T15:04:05")

@@ -34,7 +34,11 @@ func (b *Bridge) OpenStream(ctx context.Context, r model.Resource, offset int64)
 	if b.Database == "" || r.Locator == "" {
 		return nil, errors.New("missing Photos library or UUID")
 	}
-	switch r.Role {
+	role := r.Role
+	if role == model.RoleLiveVideo {
+		role = "live"
+	}
+	switch role {
 	case "original", "edited", "live", "edited-live", "raw", "aae":
 	default:
 		return nil, errors.New("unsupported PhotoKit resource")
@@ -46,7 +50,7 @@ func (b *Bridge) OpenStream(ctx context.Context, r model.Resource, offset int64)
 	if err != nil {
 		return nil, err
 	}
-	path, err := b.Download(r.Locator, r.Role, dir)
+	path, err := b.Download(r.Locator, role, dir)
 	if err == nil {
 		err = ctx.Err()
 	}

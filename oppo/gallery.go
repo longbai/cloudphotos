@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/longbai/cloudphotos/internal/cloud"
 )
 
 type Ref struct {
@@ -141,36 +143,48 @@ func (c *Client) List(ctx context.Context, kind, cursor, album string) (Page, er
 }
 
 func (c *Client) media(ctx context.Context, r Ref, width int, byteRange string) (*http.Response, error) {
-	sign, bucket, err := c.mediaAuth(ctx)
-	if err != nil {
-		return nil, err
+	for attempt := 0; ; attempt++ {
+		sign, bucket, err := c.mediaAuth(ctx)
+		if err != nil {
+			return nil, err
+		}
+		params := url.Values{"sign": {sign}, "bucket": {bucket}, "fileId": {r.File}, "fileName": {base64.RawURLEncoding.EncodeToString([]byte(r.Name))}}
+		path := "/albumpc/v2/getThumbnail"
+		if width == 0 {
+			path = "/albumpc/v4/download_file"
+			params.Set("globalUniqId", r.ID)
+			params.Set("businessType", strings.Trim(string(c.mode), "\""))
+			params.Set("deviceId", strings.Trim(string(c.device), "\""))
+			params.Set("ts", strconv.FormatInt(time.Now().UnixMilli(), 10))
+		} else {
+			params.Set("fileType", strconv.Itoa(r.Media))
+			params.Set("globalId", r.ID)
+			params.Set("ctoken", c.s.CToken.String())
+			params.Set("w", strconv.Itoa(width))
+			params.Set("h", strconv.Itoa(width))
+			params.Set("r", "0")
+		}
+		resp, err := c.request(ctx, "GET", path+"?"+params.Encode(), "", nil, byteRange)
+		if errors.Is(err, errMediaRejected) {
+			if attempt == 0 {
+				c.invalidateMediaAuth()
+				continue
+			}
+			if _, verr := c.post(ctx, countPath, map[string]any{}); errors.Is(verr, ErrLogin) {
+				return nil, ErrLogin
+			}
+			return nil, err
+		}
+		if err != nil {
+			return nil, err
+		}
+		mime := strings.ToLower(resp.Header.Get("Content-Type"))
+		if strings.HasPrefix(mime, "text/") || strings.Contains(mime, "json") || strings.Contains(mime, "xml") {
+			resp.Body.Close()
+			return nil, errors.New("OPPO did not return media")
+		}
+		return resp, nil
 	}
-	params := url.Values{"sign": {sign}, "bucket": {bucket}, "fileId": {r.File}, "fileName": {base64.RawURLEncoding.EncodeToString([]byte(r.Name))}}
-	path := "/albumpc/v2/getThumbnail"
-	if width == 0 {
-		path = "/albumpc/v4/download_file"
-		params.Set("globalUniqId", r.ID)
-		params.Set("businessType", strings.Trim(string(c.mode), "\""))
-		params.Set("deviceId", strings.Trim(string(c.device), "\""))
-		params.Set("ts", strconv.FormatInt(time.Now().UnixMilli(), 10))
-	} else {
-		params.Set("fileType", strconv.Itoa(r.Media))
-		params.Set("globalId", r.ID)
-		params.Set("ctoken", c.s.CToken.String())
-		params.Set("w", strconv.Itoa(width))
-		params.Set("h", strconv.Itoa(width))
-		params.Set("r", "0")
-	}
-	resp, err := c.request(ctx, "GET", path+"?"+params.Encode(), "", nil, byteRange)
-	if err != nil {
-		return nil, err
-	}
-	mime := strings.ToLower(resp.Header.Get("Content-Type"))
-	if strings.HasPrefix(mime, "text/") || strings.Contains(mime, "json") || strings.Contains(mime, "xml") {
-		resp.Body.Close()
-		return nil, errors.New("OPPO did not return media")
-	}
-	return resp, nil
 }
 func (c *Client) Preview(ctx context.Context, r Ref, large bool) ([]byte, error) {
 	width := 250
@@ -196,7 +210,7 @@ func (c *Client) Download(ctx context.Context, r Ref) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return resp.Body, nil
+	return cloud.RetryStream{ReadCloser: resp.Body, Msg: "interrupted OPPO download"}, nil
 }
 
 // ReadRange accepts a full response for a prefix, closing it after the
@@ -222,10 +236,20 @@ func (c *Client) ReadRange(ctx context.Context, r Ref, start, n int64) ([]byte, 
 	if size >= 0 {
 		n = min(n, size-start)
 	}
-	b := make([]byte, n)
-	got, err := io.ReadFull(resp.Body, b)
-	if size < 0 && err == io.ErrUnexpectedEOF {
-		return b[:got], int64(got), nil
+	probe := n
+	if size < 0 {
+		probe = n + 1
 	}
-	return b, size, err
+	b := make([]byte, probe)
+	got, err := io.ReadFull(resp.Body, b)
+	if size < 0 {
+		if err == io.ErrUnexpectedEOF || err == io.EOF {
+			return b[:got], int64(got), nil
+		}
+		if err == nil {
+			// More bytes exist beyond n; do not fabricate a total file size.
+			return b[:n], -1, nil
+		}
+	}
+	return b[:got], size, err
 }

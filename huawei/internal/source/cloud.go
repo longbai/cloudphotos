@@ -57,6 +57,7 @@ func DefaultCloudEndpoints() CloudEndpoints {
 // CloudClient talks to Huawei Mobile Cloud's private web gallery API using a
 // user-authenticated session (Cookie + CSRFToken).
 type CloudClient struct {
+	sessionMu sync.Mutex
 	session   auth.Session
 	endpoints CloudEndpoints
 	http      *http.Client
@@ -67,6 +68,8 @@ type CloudClient struct {
 	gallery   *http.Client
 	listing   *galleryListing
 }
+
+var _ source.RevisionClient = (*CloudClient)(nil)
 
 // CloudUser is the masked user identity returned by VerifySession.
 type CloudUser struct {
@@ -95,6 +98,8 @@ func NewCloud(sess auth.Session, client *http.Client) *CloudClient {
 			Albums:      true,
 			CaptureTime: true,
 			Favorite:    true,
+			Location:    true,
+			Places:      true,
 			Digest:      true,
 			Range:       true,
 			Quality:     true,
@@ -272,10 +277,12 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 	}
 	// Keep renewed root cookies from successful portal responses only.
 	if cookie := jarCookieHeader(c.gallery.Jar, c.session.BaseURL+"/"); cookie != "" {
+		c.sessionMu.Lock()
 		if token := auth.ExtractCSRF(cookie); token != "" && token != auth.ExtractCSRF(c.session.Cookie) {
 			c.session.CSRFToken = token
 		}
 		c.session.Cookie = cookie
+		c.sessionMu.Unlock()
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -392,14 +399,19 @@ func (c *CloudClient) galleryAsset(f cloudFile) model.Asset {
 		}
 	}
 
+	var lat, lon *float64
+	if source.ValidGPS(f.Latitude, f.Longitude) {
+		lat, lon = f.Latitude, f.Longitude
+	}
+
 	return model.Asset{
 		ID:          id,
 		Name:        f.FileName,
 		Type:        typ,
 		TakenLocal:  takenLocal,
 		TakenOffset: takenOffset,
-		Latitude:    f.Latitude,
-		Longitude:   f.Longitude,
+		Latitude:    lat,
+		Longitude:   lon,
 		Favorite:    f.Favorite,
 		Edited:      f.Edited,
 		Live:        f.Live,

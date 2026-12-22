@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,9 @@ import (
 // TestLiveVideoGPS compares cloud fields, MP4 boxes and stored coordinates.
 // Only aggregate counts are logged. No original bytes or URLs are retained.
 func TestLiveVideoGPS(t *testing.T) {
+	if os.Getenv("CLOUDPHOTOS_TEST_HUAWEI") != "1" {
+		t.Skip("set CLOUDPHOTOS_TEST_HUAWEI=1 for live Huawei tests")
+	}
 	dir, err := storage.Huawei.Dir()
 	if err != nil {
 		t.Fatal(err)

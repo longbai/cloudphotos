@@ -21,9 +21,12 @@ type Filter struct {
 }
 
 func (o Filter) matches(a Asset) bool {
+	if (o.From != "" || o.To != "") && a.Date.IsZero() {
+		return false
+	}
 	day := a.Date.Format(time.DateOnly)
 	return (!o.Edited || a.Edited) && (!o.HasLocation || a.Location != nil) &&
-		(o.Members == nil || o.Members[a.UUID]) && a.Size >= o.MinSize && (o.MaxSize == 0 || a.Size <= o.MaxSize) &&
+		(o.Members == nil || o.Members[strings.ToUpper(a.UUID)]) && a.Size >= o.MinSize && (o.MaxSize == 0 || a.Size <= o.MaxSize) &&
 		strings.Contains(strings.ToLower(a.Title), strings.ToLower(o.Title)) &&
 		strings.Contains(strings.ToLower(a.Description), strings.ToLower(o.Description)) && day >= o.From && (o.To == "" || day <= o.To) &&
 		has([]string{a.UUID}, o.UUID) &&

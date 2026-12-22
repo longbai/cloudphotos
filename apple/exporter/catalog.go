@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/longbai/cloudphotos/apple/photos"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	_ "modernc.org/sqlite"
 )
 
@@ -130,7 +131,7 @@ func Catalog(dir string, verify bool, visit func(Record) error) error {
 		return err
 	}
 	if failures > 0 {
-		return fmt.Errorf("%d files failed verification", failures)
+		return apperr.New(apperr.Mismatch, "%d files failed verification", failures)
 	}
 	return nil
 }

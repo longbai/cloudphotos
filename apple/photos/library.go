@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -308,7 +309,7 @@ func walk(root, path string, o Filter, visit func(Asset) error) error {
 		if lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 {
 			a.Location = &[2]float64{lat, lon}
 		}
-		a.Terms = terms[a.UUID]
+		a.Terms = terms[strings.ToUpper(a.UUID)]
 		if !o.matches(a) {
 			continue
 		}
