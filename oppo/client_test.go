@@ -46,7 +46,7 @@ func TestPrivateSession(t *testing.T) {
 	if err := s.save(dir); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(filepath.Join(dir, sessionFile))
+	info, err := os.Stat(filepath.Join(dir, "session.json"))
 	if err != nil || info.Mode().Perm()&0077 != 0 {
 		t.Fatal("session permissions", err)
 	}

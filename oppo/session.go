@@ -14,7 +14,7 @@ import (
 
 var ErrLogin = errors.New("OPPO session unavailable or expired; run 'auth login' with the same --profile")
 
-const sessionFile = "oppo-session.json"
+const sessionFile = "session.json"
 
 // Session belongs to a single dedicated cloudphotos profile. API is the
 // regional service selected by the signed-in OPPO website.
@@ -70,7 +70,7 @@ func (b *Browser) handoff(ctx context.Context) (session, error) {
 }
 
 func (s session) save(dir string) error {
-	f, err := os.CreateTemp(dir, ".oppo-session-*")
+	f, err := os.CreateTemp(dir, ".session-*.tmp")
 	if err != nil {
 		return err
 	}
