@@ -84,15 +84,15 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 		}
 		switch v.Status {
 		case "failed":
-			fmt.Fprintln(os.Stderr, "OPPO 登录页报告异常，请检查专用窗口")
+			fmt.Fprintln(os.Stderr, "OPPO sign-in page reported an error; check the dedicated Chrome window.")
 		case "confirmed":
 			if q.scannedAt.IsZero() {
 				q.scannedAt = time.Now()
 			}
-			fmt.Fprintln(os.Stderr, "OPPO 已确认，正在等待相册授权")
+			fmt.Fprintln(os.Stderr, "OPPO sign-in confirmed; waiting for Photos authorization...")
 		case "portal":
 			if !q.scannedAt.IsZero() && q.showBrowser {
-				fmt.Fprintln(os.Stderr, "若官网提示验证，请在专用窗口完成并进入相册")
+				fmt.Fprintln(os.Stderr, "Complete any portal verification in the dedicated Chrome window and open Photos.")
 			}
 		case "unsupported":
 			if q.showBrowser {
@@ -100,22 +100,22 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 			}
 			return errors.New("Chrome QR detection unavailable; use auth login --browser")
 		case "expired":
-			fmt.Fprintln(os.Stderr, "OPPO 二维码过期，正在刷新…")
+			fmt.Fprintln(os.Stderr, "OPPO QR code expired; refreshing...")
 		case "scanned":
 			q.scannedAt = time.Now()
-			fmt.Fprintln(os.Stderr, "OPPO 已扫码，正在等待云服务网页完成授权…")
+			fmt.Fprintln(os.Stderr, "OPPO QR code scanned; waiting for web authorization...")
 		case "agreement":
-			fmt.Fprintln(os.Stderr, "OPPO 网页正在等待协议确认，请检查专用窗口")
+			fmt.Fprintln(os.Stderr, "OPPO web page is waiting for terms confirmation; check the dedicated Chrome window.")
 		case "verification":
-			fmt.Fprintln(os.Stderr, "OPPO 需要进一步验证")
+			fmt.Fprintln(os.Stderr, "OPPO requires additional verification.")
 		case "select QR":
-			fmt.Fprintln(os.Stderr, "OPPO 正在获取扫码登录码")
+			fmt.Fprintln(os.Stderr, "OPPO: requesting QR sign-in code...")
 		}
 		q.status = v.Status
 	}
 	if q.shouldRefresh(v.Status, time.Now()) {
 		q.shownAt, q.expiredAt = time.Time{}, time.Time{}
-		fmt.Fprintln(os.Stderr, "OPPO 正在更新终端二维码…")
+		fmt.Fprintln(os.Stderr, "OPPO: refreshing terminal QR code...")
 		return b.Call(ctx, "Page.navigate", map[string]any{"url": gallery}, nil)
 	}
 	if v.Unavailable && !q.showBrowser {
@@ -152,7 +152,7 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 		return nil
 	}
 	if q.last != "" {
-		fmt.Fprintln(os.Stderr, "OPPO 二维码已更新，请扫描下方新码")
+		fmt.Fprintln(os.Stderr, "OPPO QR code updated; scan the new QR code below:")
 	}
 	q.shownAt, q.expiredAt = time.Now(), time.Time{}
 	q.scannedAt = time.Time{}

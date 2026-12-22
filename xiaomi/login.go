@@ -50,7 +50,7 @@ func trusted(u *url.URL) bool {
 func (c *client) get(ctx context.Context, raw string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil || !trusted(req.URL) {
-		return errors.New("小米登录地址无效")
+		return errors.New("invalid Xiaomi sign-in URL")
 	}
 	if req.URL.Host == "i.mi.com" {
 		req.Header.Set("Referer", cloud+"/")
@@ -65,18 +65,18 @@ func (c *client) get(ctx context.Context, raw string, dst any) error {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return context.DeadlineExceeded
 		}
-		return errors.New("小米云服务网络请求失败")
+		return errors.New("Xiaomi Cloud network request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("小米云服务 HTTP %d", resp.StatusCode)
+		return fmt.Errorf("Xiaomi Cloud HTTP %d", resp.StatusCode)
 	}
 	if dst == nil {
 		return nil
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("&&&START&&&")), dst) != nil {
-		return errors.New("无法解析小米云服务响应")
+		return errors.New("unable to parse Xiaomi Cloud response")
 	}
 	return nil
 }
@@ -102,7 +102,7 @@ func (c *client) issue(ctx context.Context) (challenge, error) {
 	}
 	entry, err := url.Parse(start.Data.LoginURL)
 	if err != nil || !trusted(entry) || entry.Host != "account.xiaomi.com" || entry.Path != "/pass/serviceLogin" || entry.Query().Get("sid") != "i.mi.com" {
-		return ch, errors.New("小米云服务登录入口无效")
+		return ch, errors.New("invalid Xiaomi Cloud sign-in entrypoint")
 	}
 	args := entry.Query()
 	args.Set("_json", "true")
@@ -112,19 +112,19 @@ func (c *client) issue(ctx context.Context) (challenge, error) {
 		return ch, err
 	}
 	if params.Sign == "" || params.QS == "" || !strings.HasPrefix(params.Callback, cloud+"/") {
-		return ch, errors.New("未获取到小米云服务登录参数")
+		return ch, errors.New("missing Xiaomi Cloud sign-in parameters")
 	}
 	q := url.Values{"sid": {"i.mi.com"}, "_locale": {"zh_CN"}, "_qrsize": {"480"}, "_sign": {params.Sign}, "qs": {params.QS}, "callback": {params.Callback}, "serviceParam": {params.ServiceParam}, "needTheme": {"false"}, "showActiveX": {"false"}, "_dc": {millis()}}
 	if err = c.get(ctx, account+"/longPolling/loginUrl?"+q.Encode(), &ch); err != nil {
 		return ch, err
 	}
 	if ch.Code == nil || *ch.Code != 0 || ch.Timeout <= 0 || ch.Timeout > 900 {
-		return ch, errors.New("小米未返回有效的登录二维码")
+		return ch, errors.New("Xiaomi did not return a valid sign-in QR code")
 	}
 	for _, raw := range []string{ch.LoginURL, ch.LP} {
 		u, err := url.Parse(raw)
 		if err != nil || !trusted(u) || u.Host == "i.mi.com" {
-			return ch, errors.New("小米扫码地址无效")
+			return ch, errors.New("invalid Xiaomi QR sign-in URL")
 		}
 	}
 	return ch, nil
@@ -140,7 +140,7 @@ func (c *client) login(ctx context.Context, out io.Writer) (session, error) {
 		if err != nil {
 			return session{}, err
 		}
-		fmt.Fprintln(out, "请用小米手机的「扫一扫」扫描下方二维码，并在手机上确认登录。")
+		fmt.Fprintln(out, "Scan the QR code below with the Xiaomi phone Scanner app and confirm sign-in:")
 		if err := qr.RenderQR(out, ch.LoginURL); err != nil {
 			return session{}, err
 		}
@@ -153,7 +153,7 @@ func (c *client) login(ctx context.Context, out io.Writer) (session, error) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			return s, err
 		}
-		fmt.Fprintln(out, "二维码已过期，正在获取新码。")
+		fmt.Fprintln(out, "QR code expired; requesting a new QR code...")
 	}
 }
 
@@ -170,21 +170,21 @@ func (c *client) poll(ctx context.Context, lp string) (session, error) {
 			return session{}, err
 		}
 		if reply.NotificationURL != "" {
-			return session{}, errors.New("小米要求额外验证，请先在小米账号中心完成验证")
+			return session{}, errors.New("Xiaomi requires additional verification; complete verification in Xiaomi Account settings first")
 		}
 		if reply.Code != nil && *reply.Code != 0 {
-			return session{}, fmt.Errorf("小米扫码未完成 (code %d)", *reply.Code)
+			return session{}, fmt.Errorf("Xiaomi QR sign-in incomplete (code %d)", *reply.Code)
 		}
 		if reply.Location != "" {
 			if !strings.HasPrefix(reply.Location, cloud+"/") {
-				return session{}, errors.New("小米登录回调地址无效")
+				return session{}, errors.New("invalid Xiaomi sign-in callback URL")
 			}
 			if reply.UserID != "" {
 				origin, _ := url.Parse(cloud)
 				c.http.Jar.SetCookies(origin, []*http.Cookie{{Name: "userId", Value: reply.UserID.String(), Path: "/", Secure: true}})
 			}
 			if err := c.get(ctx, reply.Location, nil); err != nil {
-				return session{}, fmt.Errorf("小米云授权失败: %w", err)
+				return session{}, fmt.Errorf("Xiaomi Cloud authorization failed: %w", err)
 			}
 			s := session{UserID: reply.UserID.String()}
 			u, _ := url.Parse(cloud + "/gallery/user/album/list")
@@ -194,13 +194,13 @@ func (c *client) poll(ctx context.Context, lp string) (session, error) {
 					s.Token = cookie.Value
 				case "userId":
 					if s.UserID != "" && s.UserID != cookie.Value {
-						return session{}, errors.New("小米云授权账号不一致")
+						return session{}, errors.New("Xiaomi Cloud authorized account mismatch")
 					}
 					s.UserID = cookie.Value
 				}
 			}
 			if !validID(s.UserID) || s.Token == "" {
-				return session{}, errors.New("未获取到小米云服务会话")
+				return session{}, errors.New("missing Xiaomi Cloud session credentials")
 			}
 			return s, nil
 		}
@@ -224,7 +224,7 @@ func (c *client) check(ctx context.Context, s session) error {
 		return err
 	}
 	if reply.Code == nil || *reply.Code != 0 || reply.Data.Albums == nil {
-		return errors.New("小米云相册未授权或会话已失效，请执行 xiaomi auth login")
+		return errors.New("Xiaomi Cloud gallery unauthorized or session expired; run 'xiaomi auth login'")
 	}
 	return nil
 }

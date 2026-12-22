@@ -11,5 +11,5 @@ fi
 if command -v cloudphotos >/dev/null 2>&1; then
     exec cloudphotos "$@"
 fi
-echo '找不到 cloudphotos。请在仓库根目录运行 go build -o cloudphotos ./cmd/cloudphotos，或设置 CLOUDPHOTOS_BIN。' >&2
+echo 'cloudphotos binary not found; run "go build -o cloudphotos ./cmd/cloudphotos" in the repository root or set CLOUDPHOTOS_BIN.' >&2
 exit 127

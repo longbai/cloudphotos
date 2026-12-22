@@ -57,11 +57,11 @@ func (g *gallery) request(ctx context.Context, raw string, body url.Values, inte
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("小米云文件请求失败")
+		return nil, errors.New("Xiaomi Cloud file request failed")
 	}
 	if res.StatusCode != 200 && res.StatusCode != 206 {
 		res.Body.Close()
-		return nil, fmt.Errorf("小米云文件 HTTP %d", res.StatusCode)
+		return nil, fmt.Errorf("Xiaomi Cloud file HTTP %d", res.StatusCode)
 	}
 	return res, nil
 }
@@ -105,7 +105,7 @@ func (g *gallery) authorize(ctx context.Context, r model.Resource) (download, er
 	b, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	i, j := bytes.IndexByte(b, '{'), bytes.LastIndexByte(b, '}')
 	if err != nil || i < 0 || j < i || json.Unmarshal(b[i:j+1], &link) != nil || link.Meta == "" || link.URL == "" {
-		return download{}, errors.New("小米云下载授权响应不完整")
+		return download{}, errors.New("incomplete Xiaomi Cloud download ticket")
 	}
 	return link, nil
 }
@@ -129,7 +129,7 @@ func (g *gallery) open(ctx context.Context, d download, size, start, end int64) 
 	}
 	if !valid || strings.Contains(typ, "json") || strings.HasPrefix(typ, "text/") || (res.ContentLength >= 0 && res.ContentLength != end-start) {
 		res.Body.Close()
-		return nil, errors.New("小米云原件大小或分段响应不匹配")
+		return nil, errors.New("Xiaomi Cloud original size or byte range mismatch")
 	}
 	return res.Body, nil
 }
@@ -209,7 +209,7 @@ func (g *gallery) preview(ctx context.Context, r model.Resource, large bool) ([]
 		item = pair.Large
 	}
 	if item.Data == "" {
-		return nil, errors.New("小米云未提供该尺寸预览")
+		return nil, errors.New("Xiaomi Cloud preview unavailable for this size")
 	}
 	if !item.IsURL {
 		return media.ReadJPEG(base64.NewDecoder(base64.StdEncoding, strings.NewReader(item.Data)), 16<<20, 32e6)

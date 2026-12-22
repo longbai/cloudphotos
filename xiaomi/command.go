@@ -47,7 +47,7 @@ func connect(ctx context.Context, dir string, log io.Writer, rt http.RoundTrippe
 		return cli.Connection{}, err
 	}
 	if err == nil && (json.Unmarshal(data, &old) != nil || old.UserID == "" || old.Token == "") {
-		return cli.Connection{}, apperr.New(apperr.Login, "小米会话文件损坏，请先执行 xiaomi auth logout")
+		return cli.Connection{}, apperr.New(apperr.Login, "Xiaomi session file is corrupt; run 'xiaomi auth logout' first")
 	}
 	s := old
 	if interactive {
@@ -56,10 +56,10 @@ func connect(ctx context.Context, dir string, log io.Writer, rt http.RoundTrippe
 			return cli.Connection{}, apperr.Wrap(apperr.Login, err)
 		}
 		if old.UserID != "" && old.UserID != s.UserID {
-			return cli.Connection{}, apperr.New(apperr.Mismatch, "小米账号与当前配置不匹配，请使用其他 --profile")
+			return cli.Connection{}, apperr.New(apperr.Mismatch, "Xiaomi account does not match the current profile; use another --profile")
 		}
 	} else if s.Token == "" {
-		return cli.Connection{}, apperr.New(apperr.Login, "尚未登录小米云服务，请执行 xiaomi auth login")
+		return cli.Connection{}, apperr.New(apperr.Login, "not signed in to Xiaomi Cloud; run 'xiaomi auth login'")
 	}
 	c := newClient(rt)
 	if err = c.check(ctx, s); err != nil {

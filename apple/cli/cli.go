@@ -177,7 +177,7 @@ Usage: cloudphotos apple [options] COMMAND [options]
   uuid                     Print matching IDs, one per line
   verify DEST              Verify an export catalog
   exportdb list|verify|history|errors DEST  Read or verify an export catalog
-  docs | tutorial          Print the bundled Chinese guide
+  docs | tutorial          Print the bundled user guide
   version | about          Show release or project information
   thumb | some | thumbnail   Read cached previews, falling back to PhotoKit (default 12, max 100)
   query                    Show date, UUID, filename and original path

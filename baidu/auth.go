@@ -77,7 +77,7 @@ func command(out, log io.Writer, sign signIn, transport http.RoundTripper) *cobr
 }
 
 func loginRequired() error {
-	return apperr.New(apperr.Login, "百度网盘会话不可用，请用相同的 --profile 执行 auth login 扫码登录")
+	return apperr.New(apperr.Login, "Baidu Netdisk session unavailable; run 'auth login' with the same --profile")
 }
 
 func (s *session) addCookie(name, value string) {
@@ -94,7 +94,7 @@ func login(ctx context.Context, log io.Writer, root string, browser bool) (sessi
 	if !browser {
 		return newPassportLogin(http.DefaultTransport).login(ctx, log)
 	}
-	fmt.Fprintln(log, "请用百度网盘 App 扫描独立浏览器窗口中的登录二维码，并在手机上确认。")
+	fmt.Fprintln(log, "Scan the QR code in the dedicated Chrome window with the Baidu Netdisk app and confirm on your phone.")
 	b, err := chrome.Open(ctx, dir, home, false)
 	if err != nil {
 		return session{}, err

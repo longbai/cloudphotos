@@ -1,44 +1,49 @@
-# cloudphotos 开发规范
+# cloudphotos Development Guidelines
 
-本文件适用于整个仓库。改动前先确定功能属于厂商适配、共享能力还是命令组装。
+This document applies to the entire repository. Before making changes, determine whether the work belongs in a provider adapter, a shared package, or CLI command assembly.
 
-## 图库永久只读
+## Language Policy
 
-- 所有厂商禁止新建、编辑、删除相册或照片，禁止变更相册成员、收藏、标题、时间、位置和 EXIF。禁止用本地覆盖表模拟编辑、跨库复制元数据、按相邻照片推算位置。不得读取旧版的本地修改作为来源数据。
-- 位置只取自服务端、原件或 Apple 系统图库。可用已有坐标反查地名，坐标缺失保持为空。允许写入认证状态、配置、派生索引、地名库、预览缓存和用户指定的导出副本及清单，禁止写回来源。
-- 读取图库前自动检查一次该来源的变更，补齐遗漏和未完成的元数据，再应用筛选。禁止单独的同步命令。Apple 每次打开系统图库读取最新可见内容。多端并发查询各自刷新。离线来源、明确要求仅用缓存、帮助和本地备份校验不联网。禁止为查询自动发起登录。刷新失败须提示，账号不匹配时停止。
+- Only the top-level `README.md` uses Chinese. All other documentation (including `AGENTS.md`, skills, and sub-package `README.md` files), source comments, and CLI messages/errors must be written in English.
+- Keep non-English literals in code or tests only when required by an upstream protocol or web DOM (for example, Baidu Netdisk's `来自:` / `来自：` camera directory prefixes and OPPO's Chinese portal selectors) or when testing UTF-8 / bilingual place names.
 
-## 依赖方向
+## Permanently Read-Only Libraries
 
-- `cmd/cloudphotos` 负责组装厂商命令、统一退出码和跨厂商集成测试。只有这一层可以同时引用多个厂商实现。
-- `apple/`、`baidu/`、`huawei/`、`oppo/`、`xiaomi/` 彼此独立。每家只引用自身代码、公共包和外部依赖。禁止跨厂商导入、复制另一家的业务代码，或在一家目录里实现另一家的命令、适配器和测试。
-- 公共包不能反向导入厂商包。禁止通过厂商名、账号前缀、路径或具体客户端类型猜测行为。厂商入口负责传入连接函数和明确的能力。公共代码只依赖它实际使用的接口。
-- 新增厂商时，在自己的目录实现接口并在主程序注册。同步扩展 `cmd/cloudphotos/boundaries_test.go` 中的厂商列表。
+- Every provider is strictly forbidden from creating, editing, or deleting albums or assets, and from modifying album membership, favorites, titles, timestamps, locations, or EXIF tags. Do not simulate edits with local override tables, copy metadata across libraries, or infer missing locations from neighboring assets. Never read legacy local edits as a data source.
+- Locations come solely from the cloud service, original media files, or the Apple Photos system library. Existing coordinates may be reverse-geocoded offline; missing coordinates must remain empty. Writing local auth state, configuration, derived catalog indexes, the shared gazetteer, preview caches, and user-requested export copies/manifests is permitted; writing back to any source library is forbidden.
+- Before reading a library, automatically check that source once for upstream changes, backfill missing or unfinished metadata reads, and then apply filters. A standalone `sync` command is forbidden. Apple opens the system Photos library directly on each read to inspect current visible content. Multi-provider parallel queries refresh each selected library independently. Offline sources, explicit cache-only requests (`--local-only`), `--help`, and offline backup verification (`verify`) must not access the network. Queries must never initiate interactive login automatically. Refresh failures must emit a warning, and account mismatches must stop execution immediately.
 
-## 客户端接口
+## Dependency Direction
 
-- 所有厂商均实现 `internal/cloud.Client`。原件通过 `OpenStream` 读取，预览通过 `Previews` 批量获取，结束调用 `Close`。预览结果与输入一一对应，逐项保留错误。调用方关闭每条流。不支持断点读取时拒绝非零偏移。预览不可当作原件。
-- 只读取原件的代码依赖 `cloud.Downloader`。新能力设计为小接口，避免让无关厂商实现空方法。适配器旁保留编译期接口断言。
-- 使用本地快照的云图库实现 `internal/gallery/source.IndexedClient`，提供分页、相册、资源和元数据读取。有可靠版本号的实现可额外提供 `RevisionClient`。Apple 使用原生 Photos 索引和 PhotoKit，无需复制一套云端分页或 SQLite 图库。
-- 登录、授权、会话续期、签名、请求参数和厂商响应解析归各自厂商。通过 `internal/gallery/cli.Connector` 交付已认证的客户端，先校验账号绑定，再保存会话。百度默认用纯 Go 获取官网二维码并在终端显示，仅显式指定 `--browser` 时启动浏览器，通过网盘 App 扫码授权，限定根目录下的 `来自: 设备名/DCIM/Camera`，兼容全角冒号。OPPO 默认先显示终端二维码，在同一浏览器窗口完成相册授权，随后关闭浏览器。扫描、查询、预览和下载均走 Go。
+- `cmd/cloudphotos` assembles provider commands, normalizes process exit codes, and hosts cross-provider integration tests. Only this layer may import multiple provider packages simultaneously.
+- `apple/`, `baidu/`, `huawei/`, `oppo/`, and `xiaomi/` are mutually independent. Each provider may import only its own packages, shared packages, and external dependencies. Cross-provider imports, copying another provider's business logic, or implementing/testing one provider inside another provider's directory are forbidden.
+- Shared packages must never import provider packages, nor branch on provider names, account prefixes, file paths, or concrete client types. Provider entrypoints supply connector functions and explicit capabilities; shared code depends only on narrow interfaces it directly consumes.
+- When adding a new provider, implement the shared interfaces in its own top-level directory, register it in `cmd/cloudphotos`, and add it to the provider list in `cmd/cloudphotos/boundaries_test.go`.
 
-## 公共代码归属
+## Client Interfaces
 
-- 两家或以上使用相同逻辑时，将逻辑及其单元测试提取到职责明确的独立 package。仅厂商协议不同的部分留在适配器。不要为复用创建跨厂商依赖或按厂商分支的工具包。
-- `internal/cloud` 定义媒体接口和预览缓存写入。`internal/gallery/transfer` 处理流式下载、重试、摘要、目标锁和原子提交。`exporter`、`planner`、`manifest` 分别处理导出执行、规划和校验记录。
-- `internal/gallery/source` 处理通用媒体解析和离线来源，`model` 定义数据结构，`catalog` 管理 SQLite 快照和元数据，`cli` 编排共用命令。专用浏览器进程与管道通信放在 `internal/chrome`，会话原子写入放在 `internal/storage`。终端二维码渲染放在 `internal/qr`，统一输出放在 `internal/clioutput`。
-- 相同用户操作保持相同的命令和参数语义。厂商专属能力仅在对应入口注册。
+- Every provider implements `internal/cloud.Client`. Originals are read through `OpenStream`, previews are fetched in batches through `Previews`, and resources are released via `Close`. `Previews` results correspond 1-to-1 with input resources in order, preserving per-item errors. Callers close every stream. Clients without byte-range download support reject non-zero offsets. Previews must never substitute for originals.
+- Code that only downloads originals depends on `cloud.Downloader`. New optional capabilities should be modeled as small interfaces rather than forcing unrelated providers to implement no-op methods. Keep compile-time interface assertions next to each adapter.
+- Cloud libraries backed by a local SQLite snapshot implement `internal/gallery/source.IndexedClient` for pagination, albums, resources, and bounded metadata reads. Providers with a reliable upstream revision may additionally implement `RevisionClient`. Apple uses the native Photos SQLite database and PhotoKit directly without duplicating cloud pagination or a second SQLite catalog.
+- Sign-in, authorization, session renewal, request signing, parameters, and provider response parsing stay inside each provider package. Deliver authenticated clients through `internal/gallery/cli.Connector`, verifying account binding before persisting any session. Baidu fetches and renders official QR codes in the terminal using pure Go by default, launches a browser only when `--browser` is explicitly passed, authenticates via Baidu Netdisk app scan confirmation, and restricts scope strictly to root `来自: <device>/DCIM/Camera` (supporting full-width colon `来自：`). OPPO renders the QR code in the terminal first, completes album authorization in the same dedicated Chrome window, and closes the browser immediately; scanning, querying, previews, and downloads all run in Go.
 
-## 数据与隐私
+## Shared Code Ownership
 
-- 地址库统一调用 `gps2city.DefaultPath()`，固定为 `~/.cloudphotos/addresses.sqlite`。不按厂商、profile、环境变量或图库配置目录选库，不查找或迁移旧厂商地址库。Apple 可直接使用系统地点索引。所有厂商均支持 `--address` 精确匹配和 `--place` 子串匹配。
-- 各厂商的图库、账号、浏览器配置和缓存保持隔离。云相册和 Apple 照片库只读。禁止把真实照片、坐标、二维码、会话、签名 URL 或本地数据库写进源码、日志、测试样本或 PR。
-- 每张照片的 EXIF 直接写入各自图库的 `assets` 表独立类型列，不建汇总库或视图。多厂商查询分别并发访问各自的库，按厂商返回结果，禁止跨库 JOIN 或 ATTACH。禁止把 EXIF 序列化成 JSON 或 BLOB 入库。缺失值用 SQL NULL，未检查与已检查但无标签分开记录。地址与经纬度是主要查询条件，保留相关索引。相机、镜头、焦距、光圈等低频筛选字段不建二级索引。新增字段同步更新解析、入库、回读、查询输出和测试。
-- 元数据按文件版本记录读取状态。读取成功即完成，任何可选字段为空都不能触发重读。仅新文件、内容变更或读取未完成时读取元数据。禁止提供单独的 GPS 扫描流程。
-- 实际焦距与 35mm 等效焦距使用毫米，曝光时间使用秒。数码变焦倍率、光学倍率和焦距含义不同，不能互相代填。
+- When two or more providers require the same logic, extract that logic and its unit tests into a well-scoped shared package. Keep only protocol-specific differences in provider adapters. Never create cross-provider dependencies or provider-switching utility packages for reuse.
+- `internal/cloud` defines media interfaces and atomic preview cache writes. `internal/gallery/transfer` handles streaming downloads, retries, SHA-256 digests, destination locks, and atomic no-overwrite commits. `exporter`, `planner`, and `manifest` handle export execution, planning, and verification ledgers respectively.
+- `internal/gallery/source` handles generic media metadata parsing and offline directory/ZIP sources, `model` defines neutral data structures, `catalog` manages SQLite snapshots and metadata columns, and `cli` orchestrates shared commands. Dedicated Chrome process management and pipe IPC live in `internal/chrome`, atomic session writes in `internal/storage`, terminal QR rendering in `internal/qr`, and shared JSON/count output formatting in `internal/clioutput`.
+- Identical user operations must keep consistent command names and flag semantics across providers. Provider-specific flags belong only on that provider's entrypoint.
 
-## 验证
+## Data and Privacy
 
-- 跨厂商边界检查运行 `go test ./cmd/cloudphotos -run TestProviderBoundaries`。业务测试使用临时 HOME、合成媒体和模拟服务，不依赖个人账号。
-- 修改共享代码时验证所有消费者。涉及索引时测试直接 SQL 筛选、重复扫描、旧快照保留和缺失数据。涉及登录或下载时测试账号隔离及失败路径。
-- 提交前执行 `gofmt`、`go test ./...`、`go vet ./...` 和 `git diff --cached --check`。真实云端验证仅在用户授权的范围内进行。
+- The shared address database always uses `gps2city.DefaultPath()`, fixed at `~/.cloudphotos/addresses.sqlite`. Do not select gazetteer paths by provider, profile, environment variable, or `--config-dir`, and do not probe or migrate legacy per-provider address databases. Apple may query its native system place index directly. Every provider supports exact `--address` matching and substring `--place` matching.
+- Catalogs, accounts, browser profiles, and preview caches remain isolated per provider and profile. Cloud libraries and Apple Photos libraries are strictly read-only. Never commit or log real user photos, coordinates, QR payloads, sessions, signed URLs, or local databases in source files, logs, test fixtures, or pull requests.
+- Each asset's EXIF fields are stored directly as typed columns on the `assets` table of that provider's own `catalog.sqlite`, without summary databases or cross-provider views. Multi-provider queries access each library concurrently and return results grouped by provider; cross-database `JOIN` or `ATTACH` is forbidden. Never serialize EXIF into JSON or BLOB columns. Represent missing values as SQL `NULL`, distinguishing unchecked items (`metadata_key IS NULL`) from completed probes with no tags (`metadata_key IS NOT NULL`). Keep secondary indexes focused on address and latitude/longitude lookups; do not add secondary indexes on low-frequency EXIF columns such as camera, lens, focal length, or aperture. Adding an EXIF field requires updating parsing, persistence, snapshot loading, query output, and unit tests together.
+- Record metadata read state per file version. Once a version is read without error, it is complete—empty optional tags must never trigger re-reads. Probe metadata only for new files, changed versions, or previously incomplete reads. Standalone GPS-only scan commands are forbidden.
+- Store physical focal length and 35mm equivalent focal length in millimeters (`mm`) and exposure time in seconds (`s`). Digital zoom ratio, optical zoom factor, and focal length have distinct meanings and must never be substituted for one another.
+
+## Verification
+
+- Run `go test ./cmd/cloudphotos -run TestProviderBoundaries` to verify provider import isolation. Unit and integration tests must use temporary `HOME` directories, synthetic media, and mock servers without depending on personal accounts.
+- When modifying shared packages, verify all consuming providers. When touching catalog/index code, test direct SQL filtering, repeated scans, preservation of prior snapshots on scan failure, and missing-field handling. When touching authentication or downloads, test account isolation and failure paths.
+- Before committing, run `gofmt`, `go test ./...`, `go vet ./...`, and `git diff --cached --check`. Live cloud verification may only run within scopes explicitly authorized by the user.
