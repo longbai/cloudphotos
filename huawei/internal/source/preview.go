@@ -1,12 +1,9 @@
 package source
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"image/jpeg"
-	"io"
 	"strings"
 	"sync"
 
@@ -129,16 +126,5 @@ func (c *CloudClient) previewJPEG(ctx context.Context, url string, large bool) (
 	if large {
 		limit = 12 << 20
 	}
-	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
-	if err != nil || int64(len(data)) > limit {
-		return nil, fmt.Errorf("interrupted or oversized preview")
-	}
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
-	if err != nil || int64(cfg.Width)*int64(cfg.Height) > 16000000 {
-		return nil, fmt.Errorf("invalid JPEG preview")
-	}
-	if _, err = jpeg.Decode(bytes.NewReader(data)); err != nil {
-		return nil, fmt.Errorf("incomplete JPEG preview")
-	}
-	return data, nil
+	return cloud.ReadJPEG(rc, limit, 16e6)
 }

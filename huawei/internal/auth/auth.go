@@ -56,44 +56,11 @@ func Save(configDir, profile string, s *Session) error {
 	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
 	dir := storage.ProfileDir(configDir, profile)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	_ = os.Chmod(dir, 0o700)
-	b, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	p := sessionPath(configDir, profile)
-	f, err := os.CreateTemp(dir, ".session-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Chmod(p, 0o600)
+	_ = os.Chmod(dir, 0700)
+	return storage.SaveSession(dir, s)
 }
 
 // Load reads the profile's stored session. Returns ErrNotLoggedIn (wrapped with exit 3) if absent.

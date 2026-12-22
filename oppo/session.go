@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/longbai/cloudphotos/internal/storage"
 )
 
 var ErrLogin = errors.New("OPPO session unavailable or expired; run 'auth login' with the same --profile")
@@ -54,7 +56,7 @@ func (b *Browser) handoff(ctx context.Context) (session, error) {
 	var result struct {
 		Cookies []*struct{ Name, Value, Path string }
 	}
-	if err := b.call(ctx, "Network.getCookies", map[string]any{"urls": []string{s.API + "/albumpc/v4/dayView", s.API + "/portal/h5/album/v1/getAlbumCount"}}, &result); err != nil {
+	if err := b.Call(ctx, "Network.getCookies", map[string]any{"urls": []string{s.API + "/albumpc/v4/dayView", s.API + "/portal/h5/album/v1/getAlbumCount"}}, &result); err != nil {
 		return s, err
 	}
 	for _, cookie := range result.Cookies {
@@ -70,19 +72,7 @@ func (b *Browser) handoff(ctx context.Context) (session, error) {
 }
 
 func (s session) save(dir string) error {
-	f, err := os.CreateTemp(dir, ".session-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(s)
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(dir, sessionFile))
+	return storage.SaveSession(dir, s)
 }
 func load(dir string) (session, error) {
 	var s session

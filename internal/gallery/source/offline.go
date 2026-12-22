@@ -255,7 +255,7 @@ func (o *offline) build(ctx context.Context) error {
 		if used[e.idKey()] || e.rel == IndexFileName {
 			continue
 		}
-		t := mediaType(e.rel)
+		t := MediaType(e.rel)
 		if t == "" {
 			continue
 		}
@@ -436,7 +436,7 @@ func (o *offline) fromIndex(ctx context.Context, ia indexAsset, byRel map[string
 		a.ID = hashID(o.key, primary.idKey())
 	}
 	if a.Type != model.TypePhoto && a.Type != model.TypeVideo {
-		a.Type = mediaType(primary.rel)
+		a.Type = MediaType(primary.rel)
 		if a.Type == "" {
 			a.Type = model.TypePhoto
 		}

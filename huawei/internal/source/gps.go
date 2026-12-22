@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
@@ -48,13 +47,8 @@ func (c *CloudClient) GPS(ctx context.Context, r model.Resource) (*float64, *flo
 	x := c.readGPS(ctx, r, "")
 	return x.Lat, x.Lon, x.Err
 }
-func (c *CloudClient) readGPS(ctx context.Context, r model.Resource, raw string) (x source.MetadataReading) {
-	var tags model.EXIF
-	x.Lat, x.Lon, x.Err = source.ReadMetadata(r, func(start, n int64) ([]byte, error) { return c.gpsBytes(ctx, r, start, n, raw) }, &tags)
-	if tags != (model.EXIF{}) {
-		x.EXIF = &tags
-	}
-	return x
+func (c *CloudClient) readGPS(ctx context.Context, r model.Resource, raw string) source.MetadataReading {
+	return source.ReadMetadata(r, func(start, n int64) ([]byte, error) { return c.gpsBytes(ctx, r, start, n, raw) })
 }
 func (c *CloudClient) gpsLinks(ctx context.Context, rs []model.Resource) ([]string, error) {
 	refs := make([]galleryRef, len(rs))
@@ -107,6 +101,9 @@ func (c *CloudClient) ReadMetadataBatch(ctx context.Context, rs []model.Resource
 			}
 			out[i] = c.readGPS(ctx, r, "")
 			if apperr.Code(out[i].Err) == apperr.Login {
+				for j := i + 1; j < len(out); j++ {
+					out[j].Err = out[i].Err
+				}
 				break
 			}
 		}
@@ -129,26 +126,9 @@ func (c *CloudClient) ReadMetadataBatch(ctx context.Context, rs []model.Resource
 		}
 		return out
 	}
-	var wg sync.WaitGroup
-	workers = max(1, min(workers, len(rs), 12))
-	jobs := make(chan int, len(rs))
-	for i := range rs {
-		jobs <- i
-	}
-	close(jobs)
-	for range workers {
-		wg.Go(func() {
-			for i := range jobs {
-				if ctx.Err() != nil {
-					out[i].Err = ctx.Err()
-					continue
-				}
-				x := &out[i]
-				*x = c.readGPS(ctx, rs[i], urls[i])
-			}
-		})
-	}
-	wg.Wait()
+	out = source.ReadBatch(ctx, rs, workers, func(ctx context.Context, i int, r model.Resource) source.MetadataReading {
+		return c.readGPS(ctx, r, urls[i])
+	})
 	c.galleryMu.Unlock()
 	for i := range out {
 		if errors.Is(out[i].Err, errLinkRejected) && ctx.Err() == nil {

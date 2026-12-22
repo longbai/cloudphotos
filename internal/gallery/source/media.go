@@ -24,8 +24,8 @@ var videoExts = map[string]bool{
 // IndexFileName is the optional metadata file at the root of a directory or ZIP source.
 const IndexFileName = "cloudphotos-index.json"
 
-// mediaType classifies a file name as photo, video or "" (ignored).
-func mediaType(name string) string {
+// MediaType classifies a file name as photo, video or "" (ignored).
+func MediaType(name string) string {
 	base := path.Base(name)
 	if strings.HasPrefix(base, ".") {
 		return ""

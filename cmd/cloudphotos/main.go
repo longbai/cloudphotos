@@ -1,4 +1,4 @@
-// Command cloudphotos provides one entry point for Apple, Huawei and OPPO libraries.
+// Command cloudphotos provides one entry point for Apple, Baidu, Huawei and OPPO libraries.
 package main
 
 import (
@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	apple "github.com/longbai/cloudphotos/apple/cli"
+	"github.com/longbai/cloudphotos/baidu"
 	"github.com/longbai/cloudphotos/huawei"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/oppo"
@@ -19,14 +20,14 @@ import (
 
 func command(out, log io.Writer) *cobra.Command {
 	root := &cobra.Command{
-		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple, Huawei and OPPO photos",
-		Example:      "  cloudphotos apple query --place 合肥 --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place 合肥 --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only --download-missing",
+		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple, Baidu, Huawei and OPPO photos",
+		Example:      "  cloudphotos apple query --place 北京 --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place 北京 --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only --download-missing",
 		SilenceUsage: true, SilenceErrors: true,
 	}
 	root.SetOut(out)
 	root.SetErr(log)
-	providers := map[string]commandFactory{"apple": appleCommand, "huawei": huawei.Command, "oppo": oppo.Command}
-	for _, name := range []string{"apple", "huawei", "oppo"} {
+	providers := map[string]commandFactory{"apple": appleCommand, "baidu": baidu.Command, "huawei": huawei.Command, "oppo": oppo.Command}
+	for _, name := range []string{"apple", "baidu", "huawei", "oppo"} {
 		root.AddCommand(providers[name](out, log))
 	}
 	root.AddCommand(parallelQuery(out, log, providers), &cobra.Command{Use: "version", Short: "Print the cloudphotos version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
@@ -71,7 +72,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) int {
 
 func main() {
 	ctx := context.Background()
-	if len(os.Args) > 1 && (os.Args[1] == "huawei" || os.Args[1] == "oppo" || os.Args[1] == "query") {
+	if len(os.Args) > 1 && (os.Args[1] == "baidu" || os.Args[1] == "huawei" || os.Args[1] == "oppo" || os.Args[1] == "query") {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()

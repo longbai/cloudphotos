@@ -58,7 +58,16 @@ func imageInfo(data []byte, info *model.EXIF) (*float64, *float64) {
 }
 
 // ReadMetadata requests only the ranges needed for image EXIF and video location.
-func ReadMetadata(r model.Resource, fetch rangeReader, info *model.EXIF) (*float64, *float64, error) {
+func ReadMetadata(r model.Resource, fetch rangeReader) (x MetadataReading) {
+	var tags model.EXIF
+	x.Lat, x.Lon, x.Err = readMetadata(r, fetch, &tags)
+	if tags != (model.EXIF{}) {
+		x.EXIF = &tags
+	}
+	return x
+}
+
+func readMetadata(r model.Resource, fetch rangeReader, info *model.EXIF) (*float64, *float64, error) {
 	ext := strings.ToLower(path.Ext(r.Name))
 	video := videoExts[strings.TrimPrefix(ext, ".")]
 	if r.Size <= 0 || (!video && !photoExts[strings.TrimPrefix(ext, ".")]) {

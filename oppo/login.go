@@ -51,7 +51,7 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 			ChildFrames []struct{ Frame struct{ ID, URL string } }
 		}
 	}
-	if err := b.call(ctx, "Page.getFrameTree", map[string]any{}, &frames); err != nil {
+	if err := b.Call(ctx, "Page.getFrameTree", map[string]any{}, &frames); err != nil {
 		return err
 	}
 	for _, child := range frames.FrameTree.ChildFrames {
@@ -59,7 +59,7 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 			continue
 		}
 		var world struct{ ExecutionContextID int }
-		if err := b.call(ctx, "Page.createIsolatedWorld", map[string]any{"frameId": child.Frame.ID, "worldName": "cloudphotosLogin"}, &world); err != nil {
+		if err := b.Call(ctx, "Page.createIsolatedWorld", map[string]any{"frameId": child.Frame.ID, "worldName": "cloudphotosLogin"}, &world); err != nil {
 			return nil
 		}
 		params["contextId"] = world.ExecutionContextID
@@ -74,7 +74,7 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 			}
 		}
 	}
-	if err := b.call(ctx, "Runtime.evaluate", params, &res); err != nil {
+	if err := b.Call(ctx, "Runtime.evaluate", params, &res); err != nil {
 		return nil
 	}
 	v := res.Result.Value
@@ -116,7 +116,7 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 	if q.shouldRefresh(v.Status, time.Now()) {
 		q.shownAt, q.expiredAt = time.Time{}, time.Time{}
 		fmt.Fprintln(os.Stderr, "OPPO 正在更新终端二维码…")
-		return b.call(ctx, "Page.navigate", map[string]any{"url": gallery}, nil)
+		return b.Call(ctx, "Page.navigate", map[string]any{"url": gallery}, nil)
 	}
 	if v.Unavailable && !q.showBrowser {
 		if q.missingSince.IsZero() {
@@ -137,23 +137,17 @@ func (q *qrLogin) step(ctx context.Context, b *Browser) error {
 		var frame struct {
 			Result struct{ Value *struct{ X, Y float64 } }
 		}
-		err := b.call(ctx, "Runtime.evaluate", map[string]any{"expression": `[...document.querySelectorAll('iframe')].find(f => f.src.startsWith("https://id.oppo.com/")||f.src.startsWith("https://id.heytap.com/"))?.getBoundingClientRect().toJSON()`, "returnByValue": true}, &frame)
+		err := b.Call(ctx, "Runtime.evaluate", map[string]any{"expression": `[...document.querySelectorAll('iframe')].find(f => f.src.startsWith("https://id.oppo.com/")||f.src.startsWith("https://id.heytap.com/"))?.getBoundingClientRect().toJSON()`, "returnByValue": true}, &frame)
 		if err != nil || frame.Result.Value == nil {
 			return nil
 		}
 		v.X += frame.Result.Value.X
 		v.Y += frame.Result.Value.Y
 	}
-	var shot struct{ Data string }
-	if err := b.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png", "clip": map[string]any{"x": v.X, "y": v.Y, "width": v.Width, "height": v.Height, "scale": 2}}, &shot); err != nil {
+	payload, err := b.QRCode(ctx, v.X, v.Y, v.Width, v.Height)
+	if err != nil {
 		return err
 	}
-	var qr struct{ Result struct{ Value string } }
-	decode := `(async()=>{const img=new Image();img.src="data:image/png;base64,` + shot.Data + `";await img.decode();const codes=await new BarcodeDetector({formats:["qr_code"]}).detect(img);return codes[0]?.rawValue||""})()`
-	if err := b.call(ctx, "Runtime.evaluate", map[string]any{"expression": decode, "awaitPromise": true, "returnByValue": true}, &qr); err != nil {
-		return err
-	}
-	payload := qr.Result.Value
 	if payload == "" || payload == q.last {
 		return nil
 	}
@@ -177,14 +171,14 @@ func LoginQR(ctx context.Context, dir string, render func(string) error) (*Brows
 func (q *qrLogin) probeReady(ctx context.Context, b *Browser) bool {
 	if q.probeSession == "" {
 		var a struct{ SessionID string }
-		if b.call(ctx, "Target.attachToTarget", map[string]any{"targetId": q.probe, "flatten": true}, &a) != nil {
+		if b.Call(ctx, "Target.attachToTarget", map[string]any{"targetId": q.probe, "flatten": true}, &a) != nil {
 			return false
 		}
 		q.probeSession = a.SessionID
 	}
-	old := b.session
-	b.session = q.probeSession
-	defer func() { b.session = old }()
+	old := b.Session
+	b.Session = q.probeSession
+	defer func() { b.Session = old }()
 	var ready struct{ Result struct{ Value bool } }
-	return b.call(ctx, "Runtime.evaluate", map[string]any{"expression": `location.pathname==="/module.html" && !!document.querySelector("#photopagecont")`, "returnByValue": true}, &ready) == nil && ready.Result.Value
+	return b.Call(ctx, "Runtime.evaluate", map[string]any{"expression": `location.pathname==="/module.html" && !!document.querySelector("#photopagecont")`, "returnByValue": true}, &ready) == nil && ready.Result.Value
 }
