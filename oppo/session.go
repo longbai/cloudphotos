@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-var ErrLogin = errors.New("OPPO session unavailable or expired; run cloudphotos oppo auth login")
+var ErrLogin = errors.New("OPPO session unavailable or expired; run 'auth login' with the same --profile")
 
 const sessionFile = "oppo-session.json"
 

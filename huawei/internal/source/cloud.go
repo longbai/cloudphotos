@@ -221,7 +221,7 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return apperr.New(apperr.Login, "cloud session expired or unauthorized (HTTP %d); run 'cloudphotos huawei auth login'", resp.StatusCode)
+		return apperr.New(apperr.Login, "cloud session expired or unauthorized (HTTP %d); run 'auth login' with the same --profile", resp.StatusCode)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		return &cloudTempErr{
@@ -257,7 +257,7 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 	switch code {
 	case "0":
 	case "401", "403", "1001", "40100001":
-		return apperr.New(apperr.Login, "cloud session expired; run 'cloudphotos huawei auth login'")
+		return apperr.New(apperr.Login, "cloud session expired; run 'auth login' with the same --profile")
 	case "429", "503":
 		return &cloudTempErr{msg: "gallery rate limited"}
 	default:
