@@ -15,10 +15,11 @@ const (
 	OPPO   Provider = "oppo"
 	Huawei Provider = "huawei"
 	Baidu  Provider = "baidu"
+	Xiaomi Provider = "xiaomi"
 )
 
 func (p Provider) Dir() (string, error) {
-	if p != Apple && p != Huawei && p != Baidu && p != OPPO {
+	if p != Apple && p != Huawei && p != Baidu && p != OPPO && p != Xiaomi {
 		return "", fmt.Errorf("invalid provider %q", p)
 	}
 	home, err := os.UserHomeDir()

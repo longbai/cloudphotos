@@ -14,7 +14,7 @@ import (
 // cannot silently introduce a dependency on a different provider.
 func TestProviderBoundaries(t *testing.T) {
 	const module = "github.com/longbai/cloudphotos/"
-	providers := []string{"apple", "baidu", "huawei", "oppo"}
+	providers := []string{"apple", "baidu", "huawei", "oppo", "xiaomi"}
 	for _, root := range append(providers, "internal", "gps2city") {
 		err := filepath.WalkDir(filepath.Join("..", "..", root), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {

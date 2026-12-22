@@ -1,6 +1,6 @@
 # cloudphotos
 
-用一个命令查询、预览和导出 [Apple 照片与 iCloud](apple/README.md)、[百度网盘相机相册](baidu/README.md)、[华为云图库](huawei/README.md) 和 [OPPO 云相册](oppo/README.md)。命令格式为 `cloudphotos <apple|baidu|huawei|oppo> <操作> [参数]`。各厂商均不回写云端图库。
+用一个命令查询、预览和导出 [Apple 照片与 iCloud](apple/README.md)、[百度网盘相机相册](baidu/README.md)、[华为云图库](huawei/README.md)、[OPPO 云相册](oppo/README.md) 和 [小米云相册](xiaomi/README.md)。命令格式为 `cloudphotos <apple|baidu|huawei|oppo|xiaomi> <操作> [参数]`。各厂商均不回写云端图库。
 
 ## 构建与安装
 
@@ -16,28 +16,29 @@ cloudphotos apple --help
 cloudphotos baidu --help
 cloudphotos huawei --help
 cloudphotos oppo --help
+cloudphotos xiaomi --help
 ```
 
 ## 只读和自动更新
 
 各端只读取相册、照片和元数据。拍摄坐标取自图库或原件的元数据。已有坐标可反查地名，缺失坐标保留为空。程序不获取设备的实时位置，也不根据相邻照片推算位置。
 
-查询、预览和导出前自动检查一次图库。华为先核对版本和数量，百度和 OPPO 分页核对清单。新增和变更的文件会补读元数据，未完成的读取会重试。Apple 每次打开系统照片库，iCloud 更新进度由系统管理。无需手动同步。
+查询、预览和导出前自动检查一次图库。华为先核对版本和数量，百度、OPPO 和小米分页核对清单。新增和变更的文件会补读元数据，未完成的读取会重试。Apple 每次打开系统照片库，iCloud 更新进度由系统管理。无需手动同步。
 
 云端刷新失败时会在标准错误提示，并在有可用索引时继续读取。账号不匹配时停止。仅查看缓存用 `thumb --local-only`。离线目录和 ZIP 通过 `scan` 重新建索引。
 
 ## 图库隔离和并发查询
 
-Apple 读取系统 Photos 图库和原生地点索引。百度、华为和 OPPO 各自读取 `~/.cloudphotos/<厂商>/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
+Apple 读取系统 Photos 图库和原生地点索引。百度、华为、OPPO 和小米 各自读取 `~/.cloudphotos/<厂商>/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
 
 ```sh
 cloudphotos oppo query --address 北京 --only-photos --count --json
-cloudphotos query --providers apple,baidu,huawei,oppo --address 北京 --only-photos --count --json
+cloudphotos query --providers apple,baidu,huawei,oppo,xiaomi --address 北京 --only-photos --count --json
 ```
 
 `--address` 精确匹配地点或国家，`--place` 匹配地名子串。并发命令只读取所选厂商的默认图库，结果按厂商分组，`--limit` 对每家分别生效。某个图库不可用时，其他结果仍会返回，错误写入标准错误，退出码为 4。
 
-百度、华为和 OPPO 共用下载和校验逻辑。支持离线来源的厂商使用 `cloudphotos-index.json` 描述本地文件，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
+百度、华为、OPPO 和小米 共用下载和校验逻辑。支持离线来源的厂商使用 `cloudphotos-index.json` 描述本地文件，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
 
 ## 云账号与本地目录
 
@@ -80,7 +81,7 @@ cloudphotos apple list --json
 cloudphotos baidu list --json
 cloudphotos huawei list --json
 
-V=apple  # 或 baidu、huawei、oppo
+V=apple  # 或 baidu、huawei、oppo、xiaomi
 cloudphotos "$V" info --json
 cloudphotos "$V" query --place 北京 --only-photos --count --json
 cloudphotos "$V" query --place 北京 --from 2025-01-01 --before 2026-01-01 --limit 12 --json
@@ -110,10 +111,11 @@ cloudphotos "$V" verify "$DEST" --json
 ```
 
 - Apple 用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。
+- 小米用 `cloudphotos xiaomi auth login` 在终端显示二维码，用小米手机扫码确认后自动建立索引。详见[小米云相册](xiaomi/README.md)。
 - 百度用 `cloudphotos baidu auth login` 直接在终端显示官网二维码，无需浏览器。用百度网盘 App 扫码确认。只读取网盘根目录下各设备的 `来自: 设备名/DCIM/Camera` 相册，也支持全角冒号。
 - 华为首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
 - OPPO 仅在首次或重新登录时使用 macOS 或 Linux 上的独立 Chrome 配置。登录后的扫描、预览与下载全部使用 Go。运行 `cloudphotos oppo auth login`，用 OPPO 手机扫描终端二维码并确认，在专用 Chrome 窗口完成相册授权。窗口自动关闭后由 Go 扫描。
-- 百度、华为和 OPPO 会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。使用 `query --details --json` 查看。
+- 百度、华为、OPPO 和小米 会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。使用 `query --details --json` 查看。
 - 厂商缓存位于 `~/.cloudphotos/<厂商名>/`。
 
 ## Codex 技能

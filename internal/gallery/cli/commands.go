@@ -174,7 +174,7 @@ func (a *App) cmdScan() *cobra.Command {
 	}
 	a.MetadataFlags(cmd)
 	if a.CloudOnly {
-		cmd.Short = "Index cloud camera albums"
+		cmd.Short = "Index cloud albums"
 	} else {
 		cmd.Flags().StringArrayVar(&sources, "source", nil, "Directory or ZIP archive to index (repeatable)")
 	}
@@ -206,7 +206,7 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest bool) error {
 		return err
 	}
 	if a.CloudOnly && (len(absSources) > 0 || b != nil && b.Kind == catalog.KindOffline) {
-		return apperr.Usagef("only cloud camera albums are supported")
+		return apperr.Usagef("only cloud albums are supported")
 	}
 	var src source.Source
 	if len(absSources) > 0 {

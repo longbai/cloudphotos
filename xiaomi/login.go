@@ -1,0 +1,230 @@
+// Package xiaomi provides read-only Xiaomi Cloud album access and QR login.
+package xiaomi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/longbai/cloudphotos/internal/qr"
+)
+
+const (
+	account = "https://account.xiaomi.com"
+	cloud   = "https://i.mi.com"
+	qrPage  = account + "/fe/service/login/qrcode?_locale=zh_CN"
+)
+
+type session struct {
+	UserID string `json:"userId"`
+	Token  string `json:"serviceToken"`
+}
+
+type client struct{ http *http.Client }
+
+func newClient(rt http.RoundTripper) *client {
+	jar, _ := cookiejar.New(nil)
+	return &client{&http.Client{Transport: rt, Jar: jar, Timeout: 65 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if !trusted(req.URL) || len(via) >= 6 {
+			return errors.New("unexpected Xiaomi redirect")
+		}
+		req.Header.Del("Referer")
+		return nil
+	}}}
+}
+
+func trusted(u *url.URL) bool {
+	return u.Scheme == "https" && u.User == nil && u.Port() == "" && (u.Host == "i.mi.com" || u.Host == "account.xiaomi.com" || strings.HasSuffix(u.Host, ".account.xiaomi.com"))
+}
+
+// Request URLs can contain one-time login secrets. Never return them in errors.
+func (c *client) get(ctx context.Context, raw string, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil || !trusted(req.URL) {
+		return errors.New("小米登录地址无效")
+	}
+	if req.URL.Host == "i.mi.com" {
+		req.Header.Set("Referer", cloud+"/")
+	} else {
+		req.Header.Set("Referer", qrPage)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return context.DeadlineExceeded
+		}
+		return errors.New("小米云服务网络请求失败")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("小米云服务 HTTP %d", resp.StatusCode)
+	}
+	if dst == nil {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("&&&START&&&")), dst) != nil {
+		return errors.New("无法解析小米云服务响应")
+	}
+	return nil
+}
+
+type challenge struct {
+	LoginURL string
+	QR       string
+	LP       string
+	Timeout  int
+	Code     *int
+}
+
+func (c *client) issue(ctx context.Context) (challenge, error) {
+	var params struct {
+		QS, Callback, ServiceParam string
+		Sign                       string `json:"_sign"`
+	}
+	var ch challenge
+	// Start at Xiaomi Cloud so its signed return URL is bound to this login.
+	var start struct{ Data struct{ LoginURL string } }
+	if err := c.get(ctx, cloud+"/api/user/login?ts="+millis()+"&followUp="+url.QueryEscape(cloud+"/")+"&_locale=zh_CN", &start); err != nil {
+		return ch, err
+	}
+	entry, err := url.Parse(start.Data.LoginURL)
+	if err != nil || !trusted(entry) || entry.Host != "account.xiaomi.com" || entry.Path != "/pass/serviceLogin" || entry.Query().Get("sid") != "i.mi.com" {
+		return ch, errors.New("小米云服务登录入口无效")
+	}
+	args := entry.Query()
+	args.Set("_json", "true")
+	entry.RawQuery = args.Encode()
+	err = c.get(ctx, entry.String(), &params)
+	if err != nil {
+		return ch, err
+	}
+	if params.Sign == "" || params.QS == "" || !strings.HasPrefix(params.Callback, cloud+"/") {
+		return ch, errors.New("未获取到小米云服务登录参数")
+	}
+	q := url.Values{"sid": {"i.mi.com"}, "_locale": {"zh_CN"}, "_qrsize": {"480"}, "_sign": {params.Sign}, "qs": {params.QS}, "callback": {params.Callback}, "serviceParam": {params.ServiceParam}, "needTheme": {"false"}, "showActiveX": {"false"}, "_dc": {millis()}}
+	if err = c.get(ctx, account+"/longPolling/loginUrl?"+q.Encode(), &ch); err != nil {
+		return ch, err
+	}
+	if ch.Code == nil || *ch.Code != 0 || ch.Timeout <= 0 || ch.Timeout > 900 {
+		return ch, errors.New("小米未返回有效的登录二维码")
+	}
+	for _, raw := range []string{ch.LoginURL, ch.LP} {
+		u, err := url.Parse(raw)
+		if err != nil || !trusted(u) || u.Host == "i.mi.com" {
+			return ch, errors.New("小米扫码地址无效")
+		}
+	}
+	return ch, nil
+}
+
+func millis() string { return strconv.FormatInt(time.Now().UnixMilli(), 10) }
+
+func (c *client) login(ctx context.Context, out io.Writer) (session, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	for {
+		ch, err := c.issue(ctx)
+		if err != nil {
+			return session{}, err
+		}
+		fmt.Fprintln(out, "请用小米手机的「扫一扫」扫描下方二维码，并在手机上确认登录。")
+		if err := qr.RenderQR(out, ch.LoginURL); err != nil {
+			return session{}, err
+		}
+		wait, stop := context.WithTimeout(ctx, time.Duration(ch.Timeout)*time.Second)
+		s, err := c.poll(wait, ch.LP)
+		stop()
+		if ctx.Err() != nil {
+			return session{}, ctx.Err()
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return s, err
+		}
+		fmt.Fprintln(out, "二维码已过期，正在获取新码。")
+	}
+}
+
+func (c *client) poll(ctx context.Context, lp string) (session, error) {
+	for {
+		var reply struct {
+			Location        string
+			UserID          json.Number
+			Code            *int
+			NotificationURL string
+		}
+		err := c.get(ctx, lp, &reply)
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			return session{}, err
+		}
+		if reply.NotificationURL != "" {
+			return session{}, errors.New("小米要求额外验证，请先在小米账号中心完成验证")
+		}
+		if reply.Code != nil && *reply.Code != 0 {
+			return session{}, fmt.Errorf("小米扫码未完成 (code %d)", *reply.Code)
+		}
+		if reply.Location != "" {
+			if !strings.HasPrefix(reply.Location, cloud+"/") {
+				return session{}, errors.New("小米登录回调地址无效")
+			}
+			if reply.UserID != "" {
+				origin, _ := url.Parse(cloud)
+				c.http.Jar.SetCookies(origin, []*http.Cookie{{Name: "userId", Value: reply.UserID.String(), Path: "/", Secure: true}})
+			}
+			if err := c.get(ctx, reply.Location, nil); err != nil {
+				return session{}, fmt.Errorf("小米云授权失败: %w", err)
+			}
+			s := session{UserID: reply.UserID.String()}
+			u, _ := url.Parse(cloud + "/gallery/user/album/list")
+			for _, cookie := range c.http.Jar.Cookies(u) {
+				switch cookie.Name {
+				case "serviceToken":
+					s.Token = cookie.Value
+				case "userId":
+					if s.UserID != "" && s.UserID != cookie.Value {
+						return session{}, errors.New("小米云授权账号不一致")
+					}
+					s.UserID = cookie.Value
+				}
+			}
+			if !validID(s.UserID) || s.Token == "" {
+				return session{}, errors.New("未获取到小米云服务会话")
+			}
+			return s, nil
+		}
+		select {
+		case <-ctx.Done():
+			return session{}, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// Check gallery access with only the credentials that will be persisted.
+func (c *client) check(ctx context.Context, s session) error {
+	u, _ := url.Parse(cloud)
+	c.http.Jar.SetCookies(u, []*http.Cookie{{Name: "userId", Value: s.UserID, Path: "/", Secure: true}, {Name: "serviceToken", Value: s.Token, Path: "/", Secure: true}})
+	var reply struct {
+		Code *int
+		Data struct{ Albums []json.RawMessage }
+	}
+	if err := c.get(ctx, cloud+"/gallery/user/album/list?pageNum=0&pageSize=1&isShared=false&numOfThumbnails=0&ts="+millis(), &reply); err != nil {
+		return err
+	}
+	if reply.Code == nil || *reply.Code != 0 || reply.Data.Albums == nil {
+		return errors.New("小米云相册未授权或会话已失效，请执行 xiaomi auth login")
+	}
+	return nil
+}

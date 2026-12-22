@@ -138,7 +138,7 @@ func (a *App) loadSnapshot(cmd *cobra.Command) (*catalog.Catalog, *catalog.Bindi
 	}
 	if a.CloudOnly && b != nil && b.Kind == catalog.KindOffline {
 		c.Close()
-		return nil, nil, nil, apperr.Usagef("only cloud camera albums are supported")
+		return nil, nil, nil, apperr.Usagef("only cloud albums are supported")
 	}
 	localOnly, _ := cmd.Flags().GetBool("local-only")
 	if b != nil && b.Kind == catalog.KindCloud && !localOnly {
