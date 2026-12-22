@@ -62,7 +62,7 @@ func (d *dirBackend) entries(ctx context.Context) ([]entry, []string, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if de.Type()&fs.ModeSymlink != 0 {
-			if mediaType(rel) != "" {
+			if MediaType(rel) != "" {
 				warns = append(warns, fmt.Sprintf("skip symlink %s", rel))
 			}
 			return nil

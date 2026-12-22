@@ -82,7 +82,7 @@ func TestProviders(t *testing.T) {
 }
 
 func TestDispatch(t *testing.T) {
-	for _, vendor := range []string{"apple", "huawei", "oppo"} {
+	for _, vendor := range []string{"apple", "baidu", "huawei", "oppo"} {
 		if help := execute(t, vendor, "--help"); !strings.Contains(help, "cloudphotos "+vendor) {
 			t.Fatal(help)
 		}
@@ -151,7 +151,7 @@ func TestSeparateCatalogs(t *testing.T) {
 
 func TestReadOnlyCommands(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	for _, provider := range []string{"apple", "huawei", "oppo"} {
+	for _, provider := range []string{"apple", "baidu", "huawei", "oppo"} {
 		for _, op := range []string{"edit", "batch-edit", "timewarp", "add-locations", "sync", "create-album", "delete-album", "add-album"} {
 			var out, log bytes.Buffer
 			if run(context.Background(), []string{provider, op}, &out, &log) == 0 {

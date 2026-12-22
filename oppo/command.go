@@ -2,12 +2,10 @@ package oppo
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
-	"github.com/longbai/cloudphotos/internal/gallery/catalog"
 	"github.com/longbai/cloudphotos/internal/gallery/cli"
 	"github.com/longbai/cloudphotos/internal/qr"
 	"github.com/longbai/cloudphotos/internal/storage"
@@ -28,7 +26,10 @@ func NewRoot(a *App) *cobra.Command {
 	a.Connect = a.connect
 	cmd := cli.NewRoot(&a.App)
 	cmd.Short = "Read OPPO Cloud photos and videos"
-	cmd.AddCommand(a.cmdOPPOAuth())
+	cmd.AddCommand(a.AuthCommand(func(login *cobra.Command) {
+		login.Short = "Sign in with a terminal QR code and scan the OPPO gallery"
+		login.Flags().BoolVar(&a.browserLogin, "browser", false, "Sign in manually in the dedicated Chrome window")
+	}, Logout))
 	return cmd
 }
 func (a *App) connect(ctx context.Context, dir string, interactive bool) (cli.Connection, error) {
@@ -60,62 +61,4 @@ func (a *App) connect(ctx context.Context, dir string, interactive bool) (cli.Co
 		conn.Save = web.Save
 	}
 	return conn, nil
-}
-func (a *App) cmdOPPOAuth() *cobra.Command {
-	cmd := &cobra.Command{Use: "auth", Short: "Manage the OPPO session"}
-	var skip bool
-	login := &cobra.Command{Use: "login", Short: "Sign in with a terminal QR code and scan the OPPO gallery", Args: cobra.NoArgs}
-	a.MetadataFlags(login)
-	login.Flags().BoolVar(&a.browserLogin, "browser", false, "Sign in manually in the dedicated Chrome window")
-	login.Flags().BoolVar(&skip, "skip-scan", false, "Sign in without indexing")
-	status := &cobra.Command{Use: "status", Short: "Check OPPO access online", Args: cobra.NoArgs}
-	logout := &cobra.Command{Use: "logout", Short: "Remove the local OPPO session and dedicated browser profile", Args: cobra.NoArgs}
-	for _, c := range []*cobra.Command{login, status, logout} {
-		c.RunE = func(c *cobra.Command, _ []string) error {
-			format, err := a.OutputFormat(false)
-			if err != nil {
-				return err
-			}
-			if !storage.ValidProfile(a.Profile) {
-				return apperr.Usagef("invalid profile")
-			}
-			if c == logout {
-				dir, err := a.ConfigPath()
-				if err != nil {
-					return err
-				}
-				if err = Logout(storage.ProfileDir(dir, a.Profile)); err != nil {
-					return err
-				}
-			} else if c == login && !skip {
-				return a.RunScan(c, nil, false)
-			} else {
-				dir, err := a.ConfigPath()
-				if err != nil {
-					return err
-				}
-				var binding *catalog.Binding
-				db, err := catalog.Open(dir, a.Profile, false)
-				if err == nil {
-					binding, err = db.Binding()
-					db.Close()
-				}
-				if err != nil && !errors.Is(err, catalog.ErrNoProfile) {
-					return err
-				}
-				_, _, closeGallery, err := a.OpenGallery(c.Context(), binding, c == login)
-				if err != nil {
-					return err
-				}
-				closeGallery()
-			}
-			if format == "json" {
-				return a.WriteJSON(map[string]any{"authenticated": c != logout, "profile": a.Profile})
-			}
-			fmt.Fprintln(a.Out, "OPPO", c.Name(), "OK")
-			return nil
-		}
-		cmd.AddCommand(c)
-	}
-	return cmd
 }

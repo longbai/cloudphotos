@@ -36,10 +36,11 @@ go.work.sum
 /cloudphotos
 /dist/
 
-# Private OPPO profiles, including --config-dir inside the working tree
+# Private login profiles, including --config-dir inside the working tree
 oppo-session.json
 .oppo-session-*
 oppo-browser/
+baidu-browser/
 
 # Local gallery data and exports
 .cloudphotos/

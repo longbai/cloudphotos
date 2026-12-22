@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/longbai/cloudphotos/gps2city"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
+	"github.com/longbai/cloudphotos/internal/gallery/transfer"
 )
 
 type mediaMetadata struct {
@@ -35,6 +37,12 @@ func metadataKey(a *model.Asset) string {
 func applyMetadata(a *model.Asset, p mediaMetadata) {
 	if p.exif != nil {
 		a.EXIF = p.exif
+		// Use the original capture time when the listing supplies none.
+		if a.TakenLocal == "" && p.exif.DateTimeOriginal != "" {
+			if _, err := time.Parse("2006-01-02T15:04:05", p.exif.DateTimeOriginal); err == nil {
+				a.TakenLocal, a.TakenOffset = p.exif.DateTimeOriginal, p.exif.OffsetTimeOriginal
+			}
+		}
 	}
 	if !source.ValidGPS(a.Latitude, a.Longitude) {
 		a.Latitude, a.Longitude = p.lat, p.lon
@@ -53,7 +61,7 @@ func (c *Catalog) saveReading(scan int64, a *model.Asset, book *gps2city.Book) e
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec("UPDATE assets SET latitude=?,longitude=?,places=? WHERE scan_id=? AND id=?", nullFloat(a.Latitude), nullFloat(a.Longitude), nullList(a.Places), scan, a.ID)
+	result, err := tx.Exec("UPDATE assets SET taken_local=?,taken_offset=?,latitude=?,longitude=?,places=? WHERE scan_id=? AND id=?", emptyNull(a.TakenLocal), emptyNull(a.TakenOffset), nullFloat(a.Latitude), nullFloat(a.Longitude), nullList(a.Places), scan, a.ID)
 	if err != nil {
 		return err
 	}
@@ -84,7 +92,13 @@ const metadataBatchSize = 48
 
 func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, workers int, progress func(int, int), book *gps2city.Book) (MetadataResult, error) {
 	var res MetadataResult
-	snap, err := c.LoadAddress("")
+	// Do not let an automatic refresh replace the snapshot being filled.
+	lock, err := transfer.AcquireLock(c.Dir)
+	if err != nil {
+		return res, fmt.Errorf("another scan is running on profile %q", c.Profile)
+	}
+	defer lock.Release()
+	snap, err := c.LoadActive()
 	if err != nil {
 		return res, err
 	}
@@ -139,21 +153,29 @@ func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, 
 			rs[i] = *group[0].Primary()
 		}
 		readings := src.ReadMetadataBatch(ctx, rs, workers)
+		if len(readings) != len(batch) {
+			return res, apperr.New(apperr.Partial, "incomplete metadata batch")
+		}
+		// A parallel batch can contain successful reads after a failure. Save
+		// those before stopping so the next scan does not fetch them again.
+		var pause error
 		for i, x := range readings {
 			if x.Err != nil {
 				if ctx.Err() != nil {
-					return res, ctx.Err()
+					pause = ctx.Err()
+					continue
 				}
 				if apperr.Code(x.Err) == apperr.Login {
-					return res, x.Err
+					pause = x.Err
+					continue
 				}
 				if first == nil {
 					first = x.Err
 				}
 				res.Failed++
 				consecutive++
-				if consecutive >= 5 {
-					return res, apperr.New(apperr.Partial, "metadata indexing paused after five consecutive failures: %v", x.Err)
+				if consecutive >= 5 && pause == nil {
+					pause = apperr.New(apperr.Partial, "metadata indexing paused after five consecutive failures: %v", x.Err)
 				}
 				continue
 			}
@@ -166,6 +188,9 @@ func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, 
 					return res, err
 				}
 			}
+		}
+		if pause != nil {
+			return res, pause
 		}
 		if progress != nil {
 			progress(start+len(batch), len(pending))

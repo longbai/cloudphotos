@@ -24,6 +24,7 @@ type App struct {
 	Provider      storage.Provider
 	Connect       Connector
 	WorkerEnv     string
+	CloudOnly     bool // Only the provider’s own cloud albums may be indexed.
 	AddressFile   string
 	addressFilter string
 	Profile       string
@@ -61,7 +62,6 @@ func NewRoot(app *App) *cobra.Command {
 		app.cmdAddress(),
 		app.cmdList(),
 		app.cmdScan(),
-		app.cmdImport(),
 		app.cmdInfo(),
 		app.cmdAlbums(),
 		app.cmdFacet("keywords", "List keywords and asset counts", func(c model.Capabilities) bool { return c.Keywords }, func(a *model.Asset) []string { return a.Keywords }),
@@ -78,6 +78,9 @@ func NewRoot(app *App) *cobra.Command {
 		app.cmdBackup("exportdb"),
 		app.cmdBackup("orphans"),
 	)
+	if !app.CloudOnly {
+		cmd.AddCommand(app.cmdImport())
+	}
 	return cmd
 }
 
@@ -132,6 +135,10 @@ func (a *App) loadSnapshot(cmd *cobra.Command) (*catalog.Catalog, *catalog.Bindi
 	if err != nil {
 		c.Close()
 		return nil, nil, nil, err
+	}
+	if a.CloudOnly && b != nil && b.Kind == catalog.KindOffline {
+		c.Close()
+		return nil, nil, nil, apperr.Usagef("only cloud camera albums are supported")
 	}
 	localOnly, _ := cmd.Flags().GetBool("local-only")
 	if b != nil && b.Kind == catalog.KindCloud && !localOnly {

@@ -3,7 +3,6 @@
 package oppo
 
 import (
-	"bufio"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -11,11 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
+
+	"github.com/longbai/cloudphotos/internal/chrome"
 )
 
 //go:embed page.js
@@ -24,87 +23,31 @@ var page string
 const gallery = "https://cloud.oppo.com/module.html#/photo"
 
 type Browser struct {
-	cmd              *exec.Cmd
-	in, out          *os.File
-	reader           *bufio.Reader
-	id               int
-	session, account string
-}
-
-func executable() (string, error) {
-	if runtime.GOOS == "windows" {
-		return "", errors.New("OPPO browser login requires macOS or Linux")
-	}
-	if bin := os.Getenv("CLOUDPHOTOS_CHROME"); bin != "" {
-		return exec.LookPath(bin)
-	}
-	for _, name := range []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser"} {
-		if name != "" {
-			if p, e := exec.LookPath(name); e == nil {
-				return p, nil
-			}
-		}
-	}
-	return "", errors.New("install Chrome or set CLOUDPHOTOS_CHROME to the Chromium executable")
+	*chrome.Browser
+	account string
 }
 
 func openAt(ctx context.Context, dir string, interactive bool, url string) (*Browser, error) {
 	return start(ctx, dir, interactive, url, nil)
 }
 func start(ctx context.Context, dir string, interactive bool, url string, qr *qrLogin) (*Browser, error) {
-	bin, err := executable()
-	if err != nil {
-		return nil, err
-	}
 	profile := filepath.Join(dir, "oppo-browser")
 	if !interactive {
-		if _, err = os.Stat(filepath.Join(profile, "Default")); err != nil {
+		if _, err := os.Stat(filepath.Join(profile, "Default")); err != nil {
 			return nil, errors.New("run 'auth login' with the same --profile first")
 		}
 	}
-	if err = os.MkdirAll(profile, 0700); err != nil {
+	proc, err := chrome.Open(ctx, profile, url, !interactive || (qr != nil && !qr.showBrowser))
+	if err != nil {
 		return nil, err
 	}
-	b := &Browser{}
+	b := &Browser{Browser: proc}
 	ok := false
 	defer func() {
 		if !ok {
 			b.Close()
 		}
 	}()
-	r, w, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	b.in = w
-	defer r.Close()
-	rr, ww, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	b.out = rr
-	defer ww.Close()
-	b.reader = bufio.NewReader(rr)
-	args := []string{"--user-data-dir=" + profile, "--remote-debugging-pipe", "--window-size=1440,1000", "--lang=zh-CN", "--no-first-run", "--no-default-browser-check", "--restore-last-session", "--disable-sync", "--disable-background-mode", "about:blank"}
-	if !interactive || (qr != nil && !qr.showBrowser) {
-		args = append([]string{"--headless=new"}, args...)
-	}
-	b.cmd = exec.Command(bin, args...)
-	b.cmd.ExtraFiles = []*os.File{r, ww}
-	if err = b.cmd.Start(); err != nil {
-		return nil, err
-	}
-	r.Close()
-	ww.Close()
-	var target struct{ TargetID string }
-	if err = b.call(ctx, "Target.createTarget", map[string]any{"url": url}, &target); err != nil {
-		return nil, err
-	}
-	var attached struct{ SessionID string }
-	if err = b.call(ctx, "Target.attachToTarget", map[string]any{"targetId": target.TargetID, "flatten": true}, &attached); err != nil {
-		return nil, err
-	}
-	b.session = attached.SessionID
 	timeout := 35 * time.Second
 	if qr != nil {
 		timeout = 30 * time.Minute
@@ -138,7 +81,7 @@ func start(ctx context.Context, dir string, interactive bool, url string, qr *qr
 				fmt.Fprintln(os.Stderr, "OPPO 正在检查网页相册访问权限…")
 				// Keep the login tab alive for any additional confirmation.
 				var probe struct{ TargetID string }
-				if e := b.call(ctx, "Target.createTarget", map[string]any{"url": gallery, "background": true}, &probe); e == nil {
+				if e := b.Call(ctx, "Target.createTarget", map[string]any{"url": gallery, "background": true}, &probe); e == nil {
 					qr.probe = probe.TargetID
 				}
 			}
@@ -152,17 +95,18 @@ func start(ctx context.Context, dir string, interactive bool, url string, qr *qr
 			var tabs struct {
 				TargetInfos []struct{ TargetID, URL, Type string }
 			}
-			if b.call(ctx, "Target.getTargets", map[string]any{}, &tabs) == nil {
+			if b.Call(ctx, "Target.getTargets", map[string]any{}, &tabs) == nil {
 				for _, tab := range tabs.TargetInfos {
 					if qr != nil && tab.TargetID == qr.probe && !qr.probeReady(ctx, b) {
 						continue
 					}
-					if tab.Type != "page" || tab.TargetID == target.TargetID || !(strings.HasPrefix(tab.URL, "https://cloud.oppo.com/module.html#/photo") || strings.HasPrefix(tab.URL, "https://cloud.heytap.com/module.html#/photo")) {
+					if tab.Type != "page" || tab.TargetID == b.TargetID || !(strings.HasPrefix(tab.URL, "https://cloud.oppo.com/module.html#/photo") || strings.HasPrefix(tab.URL, "https://cloud.heytap.com/module.html#/photo")) {
 						continue
 					}
-					if b.call(ctx, "Target.attachToTarget", map[string]any{"targetId": tab.TargetID, "flatten": true}, &attached) == nil {
-						target.TargetID = tab.TargetID
-						b.session = attached.SessionID
+					var attached struct{ SessionID string }
+					if b.Call(ctx, "Target.attachToTarget", map[string]any{"targetId": tab.TargetID, "flatten": true}, &attached) == nil {
+						b.TargetID = tab.TargetID
+						b.Session = attached.SessionID
 						break
 					}
 				}
@@ -182,82 +126,6 @@ func start(ctx context.Context, dir string, interactive bool, url string, qr *qr
 	}
 }
 
-func (b *Browser) Close() error {
-	if b.cmd != nil && b.cmd.Process != nil {
-		fmt.Fprintf(b.in, "{\"id\":%d,\"method\":\"Browser.close\"}\x00", b.id+1)
-		timer := time.AfterFunc(5*time.Second, func() { b.cmd.Process.Kill() })
-		b.cmd.Wait()
-		timer.Stop()
-	}
-	if b.in != nil {
-		b.in.Close()
-	}
-	if b.out != nil {
-		b.out.Close()
-	}
-	return nil
-}
-
-type message struct {
-	ID     int
-	Result json.RawMessage
-	Error  json.RawMessage
-}
-
-func (b *Browser) receive(ctx context.Context) (message, error) {
-	var m message
-	deadline, _ := ctx.Deadline()
-	if err := b.out.SetReadDeadline(deadline); err != nil {
-		return m, err
-	}
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { b.out.SetReadDeadline(time.Now()); close(done) })
-	data, err := b.reader.ReadBytes(0)
-	if !stop() {
-		<-done
-	}
-	if err != nil {
-		return m, err
-	}
-	return m, json.Unmarshal(data[:len(data)-1], &m)
-}
-
-func (b *Browser) call(ctx context.Context, method string, params any, dst any) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	b.id++
-	req := map[string]any{"id": b.id, "method": method, "params": params}
-	if method == "Runtime.evaluate" || strings.HasPrefix(method, "Page.") || strings.HasPrefix(method, "Network.") {
-		req["sessionId"] = b.session
-	}
-	data, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	if _, err = b.in.Write(append(data, 0)); err != nil {
-		return err
-	}
-	for {
-		m, err := b.receive(ctx)
-		if err != nil {
-			return err
-		}
-		if m.ID != b.id {
-			continue
-		}
-		if m.Error != nil {
-			return fmt.Errorf("Chrome %s failed", method)
-		}
-		if dst == nil {
-			return nil
-		}
-		return json.Unmarshal(m.Result, dst)
-	}
-}
-
 func (b *Browser) evaluate(ctx context.Context, op string, dst any) error {
 	arg, err := json.Marshal(map[string]any{"op": op, "account": b.account})
 	if err != nil {
@@ -270,7 +138,7 @@ func (b *Browser) evaluate(ctx context.Context, op string, dst any) error {
 		}
 		Result struct{ Value json.RawMessage }
 	}
-	err = b.call(ctx, "Runtime.evaluate", map[string]any{"expression": "(" + page + ")(" + string(arg) + ")", "awaitPromise": true, "returnByValue": true}, &result)
+	err = b.Call(ctx, "Runtime.evaluate", map[string]any{"expression": "(" + page + ")(" + string(arg) + ")", "awaitPromise": true, "returnByValue": true}, &result)
 	if err != nil {
 		return err
 	}

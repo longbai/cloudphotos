@@ -1,15 +1,11 @@
 package oppo
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"image/jpeg"
 	"io"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/longbai/cloudphotos/internal/cloud"
@@ -208,40 +204,23 @@ func (o *CloudClient) Previews(ctx context.Context, rs []model.Resource, large b
 		}
 		p := &out[i]
 		if p.Data, p.Err = o.Preview(ctx, ref, large); p.Err == nil {
-			cfg, err := jpeg.DecodeConfig(bytes.NewReader(p.Data))
-			if err != nil || int64(cfg.Width)*int64(cfg.Height) > 32e6 {
-				p.Err = fmt.Errorf("invalid OPPO JPEG preview")
-			} else {
-				_, p.Err = jpeg.Decode(bytes.NewReader(p.Data))
-			}
+			p.Err = cloud.ValidateJPEG(p.Data, 32e6)
 		}
 	}
 	return out, nil
 }
 
 func (o *CloudClient) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
-	out := make([]source.MetadataReading, len(rs))
-	jobs := make(chan int, len(rs))
-	for i := range rs {
-		jobs <- i
-	}
-	close(jobs)
-	var wg sync.WaitGroup
-	for range min(len(rs), max(1, min(workers, 12))) {
-		wg.Go(func() {
-			for i := range jobs {
-				out[i] = o.metadata(ctx, rs[i])
-				if errors.Is(out[i].Err, ErrLogin) {
-					out[i].Err = apperr.Wrap(apperr.Login, out[i].Err)
-				}
-			}
-		})
-	}
-	wg.Wait()
-	return out
+	return source.ReadBatch(ctx, rs, workers, func(ctx context.Context, _ int, r model.Resource) source.MetadataReading {
+		x := o.metadata(ctx, r)
+		if errors.Is(x.Err, ErrLogin) {
+			x.Err = apperr.Wrap(apperr.Login, x.Err)
+		}
+		return x
+	})
 }
 
-func (o *CloudClient) metadata(ctx context.Context, r model.Resource) (x source.MetadataReading) {
+func (o *CloudClient) metadata(ctx context.Context, r model.Resource) source.MetadataReading {
 	ref, err := o.ref(r)
 	if err != nil {
 		return source.MetadataReading{Err: err}
@@ -271,12 +250,7 @@ func (o *CloudClient) metadata(ctx context.Context, r model.Resource) (x source.
 		}
 		return b, err
 	}
-	var tags model.EXIF
-	x.Lat, x.Lon, x.Err = source.ReadMetadata(r, fetch, &tags)
-	if tags != (model.EXIF{}) {
-		x.EXIF = &tags
-	}
-	return x
+	return source.ReadMetadata(r, fetch)
 }
 
 var _ source.IndexedClient = (*CloudClient)(nil)
