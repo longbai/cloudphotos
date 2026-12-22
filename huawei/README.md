@@ -29,15 +29,15 @@ cloudphotos huawei auth login
 cloudphotos huawei auth status --verify
 ```
 
-默认先验证并复用当前 Profile 的会话。首次收到 401 会尝试重新初始化并复核。缺少会话或确认失效后才显示二维码，超时和服务端故障不会触发扫码。指定 `--qr` 或 `--qr-png` 可强制重新登录。在华为手机上打开「设置 → 华为账号 → 扫一扫」，扫描终端二维码并确认。过期后会自动换码，按 Ctrl+C 取消。
+默认先验证并复用当前配置的会话。首次收到 401 会尝试重新初始化并复核。缺少会话或确认失效后才显示二维码，超时和服务端故障不会触发扫码。指定 `--qr` 或 `--qr-png` 可强制重新登录。在华为手机上打开「设置 → 华为账号 → 扫一扫」，扫描终端二维码并确认。过期后会自动换码，按 Ctrl+C 取消。
 
 如果终端显示不完整，运行 `cloudphotos huawei auth login --qr-png`，打开提示路径中的临时图片。换码时请打开新路径，程序在换码和正常退出时清理旧图片。请勿分享二维码或登录日志。
 
-账号通过远程校验后才会保存会话。`auth logout` 仅移除当前 Profile 的会话。
+账号通过远程校验后才会保存会话。`auth logout` 仅移除当前配置的会话。
 
 ## 本地存储
 
-默认目录为 `$HOME/.cloudphotos/huawei/`。用 `--config-dir` 可覆盖该目录。额外的 Profile 使用 `profiles/<名称>/` 隔离会话、图库和预览，共用地名库。
+默认配置目录为 `$HOME/.cloudphotos/huawei/`。用 `--config-dir` 可覆盖该目录。额外的本地配置 使用 `profiles/<名称>/` 隔离会话、图库和预览，共用地名库。参见[云账号与本地目录](../README.md#云账号与本地目录)。
 
 | 路径 | 内容 |
 |---|---|
@@ -108,7 +108,7 @@ cloudphotos huawei address refresh --profile other
 只要照片主原件时，用 `--only-photos --original-only`。保留原始格式和字节，跳过编辑版、实况视频和 RAW 附件。原件质量无法确认时报告失败。导出目录仍保留本地校验清单。
 
 ```sh
-cloudphotos huawei export ~/Pictures/Hefei/Huawei --place 合肥 --place Hefei --only-photos --original-only
+cloudphotos huawei export ~/Pictures/Beijing/Huawei --place 北京 --place Beijing --only-photos --original-only
 ```
 
 以后重复执行同一条 `export --update` 即可检查云端更新并补齐文件。校验可以离线运行。

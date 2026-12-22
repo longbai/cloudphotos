@@ -59,7 +59,7 @@ func start(ctx context.Context, dir string, interactive bool, url string, qr *qr
 	profile := filepath.Join(dir, "oppo-browser")
 	if !interactive {
 		if _, err = os.Stat(filepath.Join(profile, "Default")); err != nil {
-			return nil, errors.New("run cloudphotos oppo auth login first")
+			return nil, errors.New("run 'auth login' with the same --profile first")
 		}
 	}
 	if err = os.MkdirAll(profile, 0700); err != nil {
@@ -176,7 +176,7 @@ func start(ctx context.Context, dir string, interactive bool, url string, qr *qr
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("OPPO gallery unavailable (%v); run cloudphotos oppo auth login --browser and open Photos in the login tab", lastErr)
+			return nil, fmt.Errorf("OPPO gallery unavailable (%v); run 'auth login --browser' with the same --profile and open Photos in the login tab", lastErr)
 		case <-time.After(time.Second):
 		}
 	}

@@ -30,13 +30,47 @@ cloudphotos oppo --help
 Apple 读取系统 Photos 图库和原生地点索引。华为和 OPPO 分别读取 `~/.cloudphotos/huawei/catalog.sqlite` 和 `~/.cloudphotos/oppo/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
 
 ```sh
-cloudphotos oppo query --address 合肥 --only-photos --count --json
-cloudphotos query --providers apple,huawei,oppo --address 合肥 --only-photos --count --json
+cloudphotos oppo query --address 北京 --only-photos --count --json
+cloudphotos query --providers apple,huawei,oppo --address 北京 --only-photos --count --json
 ```
 
 `--address` 精确匹配地点或国家，`--place` 匹配地名子串。并发命令只读取所选厂商的默认图库，结果按厂商分组，`--limit` 对每家分别生效。某个图库不可用时，其他结果仍会返回，错误写入标准错误，退出码为 4。
 
 华为和 OPPO 共用下载和校验逻辑。使用 `cloudphotos-index.json` 描述离线来源，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
+
+## 云账号与本地目录
+
+`--profile` 选择当前云厂商下的一套本地配置，包括登录会话、图库索引和预览缓存。省略参数等同于 `--profile default`。`default` 是本地配置名，实际账号取决于你登录时使用的账号。切换到其他配置后，下次省略参数仍会使用 `default`。
+
+同一厂商的不同账号请分别指定配置名。下面用 `work` 登录第二个账号并统计在北京拍摄的照片。将 `V` 设为使用的云厂商命令名，查询、预览和导出时沿用登录时的配置名。
+
+```sh
+V=oppo
+cloudphotos "$V" --profile work auth login
+cloudphotos "$V" --profile work query --address 北京 --only-photos --count
+```
+
+默认存储结构如下。目录按需创建，登录凭证保存在各自配置的 `session.json`，浏览器目录按需创建。
+
+```text
+~/.cloudphotos/
+├── addresses.sqlite          共享地名库
+├── cache/
+│   └── cities15000.zip       地名数据下载缓存
+└── <厂商>/                   每个厂商独立，根目录存放 default 配置
+    ├── session.json
+    ├── catalog.sqlite        图库索引
+    ├── thumbnail/            缩略图
+    ├── cache/large/          大图预览
+    └── profiles/
+        └── work/             额外配置
+            ├── session.json
+            ├── catalog.sqlite
+            ├── thumbnail/
+            └── cache/large/
+```
+
+不同厂商下同名的配置彼此独立。系统照片库用 `--library` 指定路径，原件导出到命令指定的目标目录。
 
 ## 查询、选片和原件导出
 
@@ -46,9 +80,9 @@ cloudphotos huawei list --json
 
 V=apple  # 或 huawei、oppo
 cloudphotos "$V" info --json
-cloudphotos "$V" query --place 合肥 --only-photos --count --json
-cloudphotos "$V" query --place 合肥 --from 2025-01-01 --before 2026-01-01 --limit 12 --json
-cloudphotos "$V" thumb --place 合肥 --only-photos --limit 12 --offset 0 --json
+cloudphotos "$V" query --place 北京 --only-photos --count --json
+cloudphotos "$V" query --place 北京 --from 2025-01-01 --before 2026-01-01 --limit 12 --json
+cloudphotos "$V" thumb --place 北京 --only-photos --limit 12 --offset 0 --json
 cloudphotos "$V" thumb --large --id "$ID" --json
 cloudphotos "$V" export "$DEST" --id "$ID" --original-only --dry-run --json
 ```
@@ -73,7 +107,7 @@ cloudphotos "$V" verify "$DEST" --json
 ```
 
 - Apple 用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。
-- 华为用 `--profile` 选择索引，首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
+- 华为首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
 - OPPO 仅在首次或重新登录时使用 macOS 或 Linux 上的独立 Chrome 配置。登录后的扫描、预览与下载全部使用 Go。运行 `cloudphotos oppo auth login`，用 OPPO 手机扫描终端二维码并确认，在专用 Chrome 窗口完成相册授权。窗口自动关闭后由 Go 扫描。
 - 华为和 OPPO 会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。使用 `query --details --json` 查看。
 - 厂商缓存位于 `~/.cloudphotos/<厂商名>/`。

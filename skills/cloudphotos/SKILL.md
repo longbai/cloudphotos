@@ -17,9 +17,10 @@ CP="${CODEX_HOME:-$HOME/.codex}/skills/cloudphotos/scripts/run"
 - 按用户指定的厂商和上下文选择 `apple`、`huawei` 或 `oppo`。仅列出需要确认的图库。多端都查时分别执行，结果保留厂商与 ID，分目录导出。不要假定同名文件属于同一张照片。
 - 脚本优先用 `CLOUDPHOTOS_BIN`，再用仓库根目录的二进制和 PATH。缺少程序且有源码时，在仓库根目录运行 `go build -o cloudphotos ./cmd/cloudphotos`。
 - 三端永久只读。查询自动检查来源更新，位置仅取自来源，缺失时保留为空。不要向外部服务发送私人图片、定位、授权信息或下载链接。
-- 华为登录、扫描、地点反查、离线导入、续传和查重见 [华为操作](references/huawei.md)。已有索引时直接查，不要主动扫码或重复扫描。保持 `--profile`、`--config-dir` 一致。
+- 云账号使用 `--profile` 选择本地配置。省略时使用 `default`，实际账号由该配置的登录会话决定。登录、查询、预览和导出全程保持 `--profile`、`--config-dir` 一致。
+- 华为登录、扫描、地点反查、离线导入、续传和查重见 [华为操作](references/huawei.md)。已有索引时直接查，不要主动扫码或重复扫描。
 
-- OPPO 先查已有索引。首次使用在 macOS 或 Linux 执行 `"$CP" oppo auth login`，用 OPPO 手机扫描本机终端最新的二维码并确认，再在同一 Chrome 窗口完成相册授权。不要把二维码发到聊天或日志。仅手动登录时使用 `auth login --browser`。登录后关闭 Chrome 并自动扫描，后续用 `scan` 刷新。会话检查、扫描、预览和下载均由 Go 直接完成。保护本地 `oppo-session.json`，不要输出内容。只读网页当前数据源，优先使用列表坐标。不要索要密码、验证码或 Cookie。
+- OPPO 先查已有索引。首次使用在 macOS 或 Linux 执行 `"$CP" oppo auth login`，用 OPPO 手机扫描本机终端最新的二维码并确认，再在同一 Chrome 窗口完成相册授权。不要把二维码发到聊天或日志。仅手动登录时使用 `auth login --browser`。登录后关闭 Chrome 并自动扫描，后续用 `scan` 刷新。会话检查、扫描、预览和下载均由 Go 直接完成。保护本地 `session.json`，不要输出内容。只读网页当前数据源，优先使用列表坐标。不要索要密码、验证码或 Cookie。
 
 - 华为、OPPO 的云端索引都支持照片 EXIF。用 `query --only-photos --details --json` 查看相机、镜头和地址，`info --json` 查看 metadata_pending。元数据读取成功后，缺失字段留空，不再补扫。
 
