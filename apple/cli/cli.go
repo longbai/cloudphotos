@@ -374,7 +374,7 @@ By default hidden and trashed assets are excluded. Filters combine with AND.
 		}
 		o.Members = map[string]bool{}
 		for _, id := range ids {
-			o.Members[id] = true
+			o.Members[strings.ToUpper(id)] = true
 		}
 	}
 	if thumbs {

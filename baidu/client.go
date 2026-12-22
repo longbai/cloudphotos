@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
@@ -22,6 +23,7 @@ const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 type Client struct {
 	key              string
 	http             *http.Client
+	closeIdle        func()
 	session          session
 	albums           []camera
 	resources        map[string]model.Resource
@@ -32,7 +34,8 @@ type Client struct {
 var _ source.IndexedClient = (*Client)(nil)
 
 func newClient(s session, transport http.RoundTripper) *Client {
-	return &Client{session: s, http: &http.Client{Transport: transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	tr, closeIdle := cloud.CloneTransport(transport, 45*time.Second)
+	return &Client{session: s, closeIdle: closeIdle, http: &http.Client{Transport: tr, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		// Redirects to signed download URLs do not need the login cookies.
 		r.Header.Del("Cookie")
 		r.Header.Del("Referer")
@@ -43,8 +46,13 @@ func newClient(s session, transport http.RoundTripper) *Client {
 	}}}
 }
 
-func (c *Client) Key() string        { return c.key }
-func (c *Client) Close() error       { return nil }
+func (c *Client) Key() string { return c.key }
+func (c *Client) Close() error {
+	if c.closeIdle != nil {
+		c.closeIdle()
+	}
+	return nil
+}
 func (c *Client) Warnings() []string { return nil }
 func (c *Client) Capabilities(context.Context) (model.Capabilities, error) {
 	return model.Capabilities{Albums: true, CaptureTime: true, Range: true, Quality: true, Location: true, Places: true}, nil
@@ -69,7 +77,7 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, byteRan
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("Baidu Netdisk network request failed")
+		return nil, &cloud.TempError{Msg: "Baidu Netdisk network request failed"}
 	}
 	if resp.StatusCode == 401 || resp.Request.URL.Hostname() == "passport.baidu.com" {
 		resp.Body.Close()
@@ -98,6 +106,12 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, byteRan
 				if hit, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32); err == nil {
 					return nil, fmt.Errorf("Baidu Netdisk access denied (HTTP 403, code 31326, hitcode %d)", hit)
 				}
+			}
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			return nil, &cloud.TempError{
+				Msg:        fmt.Sprintf("Baidu Netdisk HTTP %d (code %d)", resp.StatusCode, detail.Code),
+				RetryDelay: cloud.ParseRetryAfter(resp.Header.Get("Retry-After")),
 			}
 		}
 		return nil, fmt.Errorf("Baidu Netdisk HTTP %d (code %d)", resp.StatusCode, detail.Code)

@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
+	media "github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/cli"
 	"github.com/longbai/cloudphotos/internal/storage"
@@ -47,7 +49,10 @@ func connect(ctx context.Context, dir string, log io.Writer, rt http.RoundTrippe
 		return cli.Connection{}, err
 	}
 	if err == nil && (json.Unmarshal(data, &old) != nil || old.UserID == "" || old.Token == "") {
-		return cli.Connection{}, apperr.New(apperr.Login, "Xiaomi session file is corrupt; run 'xiaomi auth logout' first")
+		if !interactive {
+			return cli.Connection{}, apperr.New(apperr.Login, "Xiaomi session file is corrupt; run 'xiaomi auth logout' first")
+		}
+		old = session{}
 	}
 	s := old
 	if interactive {
@@ -66,7 +71,8 @@ func connect(ctx context.Context, dir string, log io.Writer, rt http.RoundTrippe
 		return cli.Connection{}, apperr.Wrap(apperr.Login, err)
 	}
 	key := fmt.Sprintf("xiaomi-%x", sha256.Sum256([]byte(s.UserID)))
-	g := &gallery{client: c, key: key, media: &http.Client{Transport: rt, CheckRedirect: mediaRedirect}}
+	mediaRT, closeMedia := media.CloneTransport(rt, 45*time.Second)
+	g := &gallery{client: c, key: key, closeIdle: closeMedia, media: &http.Client{Transport: mediaRT, CheckRedirect: mediaRedirect}}
 	conn := cli.Connection{Client: g, Account: key}
 	if interactive {
 		conn.Save = func(dir string) error { return storage.SaveSession(dir, s) }

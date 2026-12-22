@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/longbai/cloudphotos/internal/cloud"
 )
 
 const (
@@ -39,11 +40,14 @@ type temporaryError struct{ error }
 
 func (temporaryError) Temporary() bool { return true }
 
+var errMediaRejected = errors.New("OPPO media request rejected")
+
 func newClient(s session) *Client {
 	var id []json.RawMessage
-	json.Unmarshal([]byte(s.Identity), &id)
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 45 * time.Second
+	if err := json.Unmarshal([]byte(s.Identity), &id); err != nil || len(id) != 3 {
+		id = make([]json.RawMessage, 3)
+	}
+	transport, _ := cloud.CloneTransport(http.DefaultTransport, 45*time.Second)
 	return &Client{s: s, mode: id[1], device: id[2], http: &http.Client{Transport: transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 8 || r.URL.Scheme != "https" || r.URL.User != nil || via[0].Method != http.MethodGet {
 			return http.ErrUseLastResponse
@@ -55,6 +59,9 @@ func newClient(s session) *Client {
 		return nil
 	}}}
 }
+
+var _ webClient = (*Client)(nil)
+
 func (c *Client) Key() string  { return c.s.key() }
 func (c *Client) Close() error { c.http.CloseIdleConnections(); return nil }
 
@@ -96,7 +103,7 @@ func (c *Client) request(ctx context.Context, method, path, ctype string, body i
 		}
 	}
 	for _, ck := range c.s.Cookies {
-		if ck != nil && strings.HasPrefix(req.URL.Path, ck.Path) {
+		if ck != nil && (ck.Path == "" || ck.Path == "/" || req.URL.Path == ck.Path || strings.HasPrefix(req.URL.Path, ck.Path+"/")) {
 			req.AddCookie(ck)
 		}
 	}
@@ -109,6 +116,9 @@ func (c *Client) request(ctx context.Context, method, path, ctype string, body i
 	}
 	if resp.StatusCode != 200 && !(byteRange != "" && resp.StatusCode == 206) {
 		resp.Body.Close()
+		if method == http.MethodGet && (resp.StatusCode == 401 || resp.StatusCode == 403) {
+			return nil, fmt.Errorf("%w (HTTP %d)", errMediaRejected, resp.StatusCode)
+		}
 		if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 302 {
 			return nil, ErrLogin
 		}
@@ -124,10 +134,14 @@ func (c *Client) request(ctx context.Context, method, path, ctype string, body i
 func (c *Client) post(ctx context.Context, path string, fields map[string]any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	fields["businessType"], fields["deviceId"] = c.mode, c.device
-	fields["TOKENKEY"], fields["ctoken"] = c.s.Token, c.s.CToken
-	fields["nonce"], fields["requestId"] = uuid.New().ID()%100000000, uuid.NewString()
-	data, err := json.Marshal(fields)
+	payload := make(map[string]any, len(fields)+6)
+	for k, v := range fields {
+		payload[k] = v
+	}
+	payload["businessType"], payload["deviceId"] = c.mode, c.device
+	payload["TOKENKEY"], payload["ctoken"] = c.s.Token, c.s.CToken
+	payload["nonce"], payload["requestId"] = uuid.New().ID()%100000000, uuid.NewString()
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +180,12 @@ func (c *Client) post(ctx context.Context, path string, fields map[string]any) (
 		return nil, fmt.Errorf("OPPO %s response code %d", path, res.Code)
 	}
 	return res.Data, nil
+}
+
+func (c *Client) invalidateMediaAuth() {
+	c.mu.Lock()
+	c.expires = time.Time{}
+	c.mu.Unlock()
 }
 
 // mediaAuth uses the website's normal short-lived media ticket.

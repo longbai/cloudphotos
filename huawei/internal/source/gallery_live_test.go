@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
@@ -13,6 +14,9 @@ import (
 )
 
 func TestLiveGallery(t *testing.T) {
+	if os.Getenv("CLOUDPHOTOS_TEST_HUAWEI") != "1" {
+		t.Skip("set CLOUDPHOTOS_TEST_HUAWEI=1 for live Huawei tests")
+	}
 	cfg, err := storage.Huawei.Dir()
 	if err != nil {
 		t.Fatal(err)

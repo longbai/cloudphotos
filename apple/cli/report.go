@@ -80,13 +80,17 @@ func report(cmd, root, path string, o options, out io.Writer) error {
 				if a.Movie {
 					kind = "video"
 				}
+				var taken string
+				if !a.Date.IsZero() {
+					taken = a.Date.Format(time.RFC3339)
+				}
 				return enc.Encode(struct {
 					photos.Asset
 					ID    string `json:"id"`
 					Name  string `json:"name"`
 					Type  string `json:"type"`
 					Taken string `json:"taken_local,omitempty"`
-				}{a, a.UUID, a.Filename, kind, a.Date.Format(time.RFC3339)})
+				}{a, a.UUID, a.Filename, kind, taken})
 			}
 			date := a.Date.Format(time.RFC3339)
 			if o.csv {

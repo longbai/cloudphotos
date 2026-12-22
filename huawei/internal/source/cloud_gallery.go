@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
@@ -356,19 +357,7 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 		resp.Body.Close()
 		return nil, fmt.Errorf("unexpected metadata response")
 	}
-	return galleryStream{resp.Body}, nil
-}
-
-// Report interrupted response bodies to transfer.Fetch so its next attempt
-// can request a fresh URL and resume at the number of bytes already written.
-type galleryStream struct{ io.ReadCloser }
-
-func (s galleryStream) Read(p []byte) (int, error) {
-	n, err := s.ReadCloser.Read(p)
-	if err != nil && err != io.EOF {
-		return n, &cloudTempErr{msg: "interrupted gallery download"}
-	}
-	return n, err
+	return cloud.RetryStream{ReadCloser: resp.Body, Msg: "interrupted gallery download"}, nil
 }
 
 // Revision combines the server version and both media counts. A missing

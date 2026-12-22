@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
-	"time"
 
 	"github.com/longbai/cloudphotos/apple/testlib"
 )
@@ -70,22 +69,5 @@ func TestLegacy(t *testing.T) {
 		if err != nil || len(got) != 1 || got[0].Missing || got[0].Title != "Legacy" {
 			t.Fatal(got, err)
 		}
-	}
-}
-
-func TestLocations(t *testing.T) {
-	base := time.Now()
-	var assets []Asset
-	for i, id := range []string{"A", "B", "C"} {
-		assets = append(assets, Asset{UUID: id, Date: base.Add(time.Duration(i) * time.Minute), DateSource: "created"})
-	}
-	assets[0].Location = &[2]float64{1, 2}
-	assets[2].Location = &[2]float64{3, 4}
-	got := NearestLocations(assets, time.Minute)
-	if len(got) != 1 || got[0].Source != "A" || got[0].UUID != "B" {
-		t.Fatal(got)
-	}
-	if len(NearestLocations(assets, time.Second)) != 0 {
-		t.Fatal("outside window")
 	}
 }

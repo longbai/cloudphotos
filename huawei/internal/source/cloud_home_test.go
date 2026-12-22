@@ -74,19 +74,20 @@ func TestPortalRejectsInvalidSessions(t *testing.T) {
 	for _, test := range []struct {
 		status int
 		body   string
+		code   int
 	}{
-		{200, `{"code":-1,"info":"illegal param","userid":"123"}`},
-		{200, `{"code":0,"isLogin":"false","userid":"123"}`},
-		{200, `{"code":0,"userid":"other"}`},
-		{200, `{"code":0,"accountName":"mask"}`},
-		{401, `{"code":0,"userid":"123"}`},
-		{415, ""}, {200, "<html>"}, {200, `{"userid":"123"}`},
+		{200, `{"code":-1,"info":"illegal param","userid":"123"}`, apperr.Login},
+		{200, `{"code":0,"isLogin":"false","userid":"123"}`, apperr.Login},
+		{200, `{"code":0,"userid":"other"}`, apperr.Mismatch},
+		{200, `{"code":0,"accountName":"mask"}`, apperr.Login},
+		{401, `{"code":0,"userid":"123"}`, apperr.Login},
+		{415, "", apperr.Login}, {200, "<html>", apperr.Login}, {200, `{"userid":"123"}`, apperr.Login},
 	} {
 		c := NewCloud(auth.Session{AccountID: "123", Cookie: "session=original"}, &http.Client{Transport: portalTransport(func(r *http.Request) *http.Response {
 			return portalResponse(test.status, test.body)
 		})})
-		if _, err := c.VerifySession(t.Context()); apperr.Code(err) != apperr.Login {
-			t.Errorf("accepted invalid session HTTP %d: %v", test.status, err)
+		if _, err := c.VerifySession(t.Context()); apperr.Code(err) != test.code {
+			t.Errorf("unexpected error for HTTP %d (%s): want code %d, got %v", test.status, test.body, test.code, err)
 		}
 	}
 }

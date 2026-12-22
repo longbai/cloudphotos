@@ -111,7 +111,7 @@ func (p *passportLogin) show(ctx context.Context, out io.Writer) (string, error)
 func decodeQR(data []byte) (string, error) {
 	invalid := errors.New("unable to decode Baidu Netdisk QR code")
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width != cfg.Height || cfg.Width > 1024 {
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 1024 || cfg.Height > 1024 {
 		return "", invalid
 	}
 	img, err := png.Decode(bytes.NewReader(data))

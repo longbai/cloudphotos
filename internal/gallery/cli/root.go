@@ -143,7 +143,8 @@ func (a *App) loadSnapshot(cmd *cobra.Command) (*catalog.Catalog, *catalog.Bindi
 	localOnly, _ := cmd.Flags().GetBool("local-only")
 	if b != nil && b.Kind == catalog.KindCloud && !localOnly {
 		if err := a.refresh(cmd, c, b); err != nil {
-			if cmd.Context().Err() != nil || apperr.Code(err) == apperr.Usage {
+			code := apperr.Code(err)
+			if cmd.Context().Err() != nil || code == apperr.Usage || code == apperr.Mismatch {
 				c.Close()
 				return nil, nil, nil, err
 			}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/longbai/cloudphotos/internal/cloud"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
@@ -76,7 +77,11 @@ func (c *Client) original(ctx context.Context, r model.Resource, start, end int6
 }
 
 func (c *Client) OpenStream(ctx context.Context, r model.Resource, offset int64) (io.ReadCloser, error) {
-	return c.original(ctx, r, offset, r.Size)
+	body, err := c.original(ctx, r, offset, r.Size)
+	if err != nil {
+		return nil, err
+	}
+	return cloud.RetryStream{ReadCloser: body, Msg: "interrupted Baidu Netdisk download"}, nil
 }
 
 func (c *Client) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
@@ -111,7 +116,11 @@ func (c *Client) Previews(ctx context.Context, rs []model.Resource, large bool) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		results[i].Data, results[i].Err = c.preview(ctx, r, size)
+		data, err := c.preview(ctx, r, size)
+		if apperr.Code(err) == apperr.Login {
+			return nil, err
+		}
+		results[i].Data, results[i].Err = data, err
 	}
 	return results, nil
 }

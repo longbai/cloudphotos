@@ -15,6 +15,7 @@ import (
 	"time"
 
 	media "github.com/longbai/cloudphotos/internal/cloud"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
@@ -57,10 +58,14 @@ func (g *gallery) request(ctx context.Context, raw string, body url.Values, inte
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("Xiaomi Cloud file request failed")
+		return nil, &media.TempError{Msg: "Xiaomi Cloud file request failed"}
 	}
 	if res.StatusCode != 200 && res.StatusCode != 206 {
+		retryAfter := media.ParseRetryAfter(res.Header.Get("Retry-After"))
 		res.Body.Close()
+		if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
+			return nil, &media.TempError{Msg: fmt.Sprintf("Xiaomi Cloud file HTTP %d", res.StatusCode), RetryDelay: retryAfter}
+		}
 		return nil, fmt.Errorf("Xiaomi Cloud file HTTP %d", res.StatusCode)
 	}
 	return res, nil
@@ -87,6 +92,8 @@ func (g *gallery) parse(r model.Resource) (locator, error) {
 type download struct{ URL, Meta string }
 
 func (g *gallery) authorize(ctx context.Context, r model.Resource) (download, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	var link download
 	loc, err := g.parse(r)
 	if err != nil {
@@ -148,7 +155,11 @@ func (g *gallery) OpenStream(ctx context.Context, r model.Resource, offset int64
 	if err != nil {
 		return nil, err
 	}
-	return g.open(ctx, d, r.Size, offset, r.Size)
+	body, err := g.open(ctx, d, r.Size, offset, r.Size)
+	if err != nil {
+		return nil, err
+	}
+	return media.RetryStream{ReadCloser: body, Msg: "interrupted Xiaomi Cloud download"}, nil
 }
 
 func (g *gallery) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
@@ -178,7 +189,11 @@ func (g *gallery) Previews(ctx context.Context, rs []model.Resource, large bool)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		results[i].Data, results[i].Err = g.preview(ctx, r, large)
+		data, err := g.preview(ctx, r, large)
+		if apperr.Code(err) == apperr.Login {
+			return nil, err
+		}
+		results[i].Data, results[i].Err = data, err
 	}
 	return results, nil
 }
@@ -191,13 +206,33 @@ func (g *gallery) preview(ctx context.Context, r model.Resource, large bool) ([]
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if _, ok := g.links[loc.id]; !ok {
-		page, err := g.list(ctx, loc.album, loc.page)
-		if err != nil {
-			return nil, err
+		if g.links == nil {
+			g.links = make(map[string]thumbnails)
 		}
-		g.links = make(map[string]thumbnails, len(page.Galleries))
-		for _, v := range page.Galleries {
-			g.links[v.ID.String()] = v.thumbnails
+		if g.fetchedPages == nil {
+			g.fetchedPages = make(map[string]bool)
+		}
+		for _, candidate := range []int{loc.page, loc.page + 1, loc.page - 1} {
+			if candidate < 0 {
+				continue
+			}
+			key := fmt.Sprintf("%s/%d", loc.album, candidate)
+			if g.fetchedPages[key] {
+				continue
+			}
+			page, err := g.list(ctx, loc.album, candidate)
+			if err != nil {
+				return nil, err
+			}
+			g.fetchedPages[key] = true
+			for _, v := range page.Galleries {
+				g.links[v.ID.String()] = v.thumbnails
+			}
+			if _, ok := g.links[loc.id]; ok || (candidate >= loc.page && *page.IsLastPage) {
+				if _, ok := g.links[loc.id]; ok {
+					break
+				}
+			}
 		}
 	}
 	pair, ok := g.links[loc.id]

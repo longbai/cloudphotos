@@ -37,11 +37,13 @@ func metadataKey(a *model.Asset) string {
 func applyMetadata(a *model.Asset, p mediaMetadata) {
 	if p.exif != nil {
 		a.EXIF = p.exif
-		// Use the original capture time when the listing supplies none.
+		// Use the original capture time when the listing supplies none, and backfill missing timezone offset.
 		if a.TakenLocal == "" && p.exif.DateTimeOriginal != "" {
 			if _, err := time.Parse("2006-01-02T15:04:05", p.exif.DateTimeOriginal); err == nil {
 				a.TakenLocal, a.TakenOffset = p.exif.DateTimeOriginal, p.exif.OffsetTimeOriginal
 			}
+		} else if a.TakenOffset == "" && p.exif.OffsetTimeOriginal != "" && a.TakenLocal == p.exif.DateTimeOriginal {
+			a.TakenOffset = p.exif.OffsetTimeOriginal
 		}
 	}
 	if !source.ValidGPS(a.Latitude, a.Longitude) {

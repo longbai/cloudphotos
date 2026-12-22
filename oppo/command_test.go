@@ -139,8 +139,8 @@ func TestOPPOCloud(t *testing.T) {
 	web.stall = false
 	web.changed = true
 	before := web.probes.Load()
-	if got := run(true, "uuid", "--address", "Hefei"); got != "c" || web.probes.Load() != before+1 {
-		t.Fatal("expected backdated addition and removal of old coordinates", got, web.probes.Load()-before)
+	if got := run(true, "uuid", "--address", "Hefei"); got != "c\na" || web.probes.Load() != before+1 {
+		t.Fatal("expected backdated addition while keeping existing coordinates", got, web.probes.Load()-before)
 	}
 	if got := run(true, "query", "--count"); got != "3" || web.probes.Load() != before+1 {
 		t.Fatal("unchanged files were reread", got)
