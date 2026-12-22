@@ -1,67 +1,18 @@
 package source
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"path"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
+	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
-
-const gpsWindow = 128 << 10
-
-func ValidGPS(lat, lon *float64) bool {
-	return lat != nil && lon != nil && *lat >= -90 && *lat <= 90 && *lon >= -180 && *lon <= 180 && (*lat != 0 || *lon != 0)
-}
-
-// Common QuickTime ©xyz and com.apple.quicktime.location.ISO6709 values.
-var isoPosition = regexp.MustCompile(`([+-][0-9]{2}\.[0-9]+)([+-][0-9]{3}\.[0-9]+)(?:[+-][0-9]+(?:\.[0-9]+)?)?/`)
-
-func videoGPS(data []byte) (*float64, *float64) {
-	for _, m := range isoPosition.FindAllSubmatch(data, -1) {
-		lat, e1 := strconv.ParseFloat(string(m[1]), 64)
-		lon, e2 := strconv.ParseFloat(string(m[2]), 64)
-		if e1 == nil && e2 == nil && ValidGPS(&lat, &lon) {
-			return &lat, &lon
-		}
-	}
-	return videoLoci(data)
-}
-
-func imageGPS(data []byte) (*float64, *float64) {
-	return imageInfo(data, nil)
-}
-func imageInfo(data []byte, info *model.EXIF) (*float64, *float64) {
-	// EXIF items in HEIF may contain a TIFF header without the JPEG APP1 prefix.
-	for _, magic := range [][]byte{[]byte("II*\x00"), []byte("MM\x00*")} {
-		rest := data
-		for i := 0; i < 16; i++ {
-			pos := bytes.Index(rest, magic)
-			if pos < 0 {
-				break
-			}
-			var tags model.EXIF
-			_, _, lat, lon := parseTIFFInfo(rest[pos:], &tags)
-			if info != nil && *info == (model.EXIF{}) {
-				*info = tags
-			}
-			if ValidGPS(lat, lon) {
-				return lat, lon
-			}
-			rest = rest[pos+4:]
-		}
-	}
-	return nil, nil
-}
 
 func (c *CloudClient) gpsBytes(ctx context.Context, r model.Resource, start, n int64, raw string) ([]byte, error) {
 	b := make([]byte, n)
@@ -97,82 +48,14 @@ func (c *CloudClient) GPS(ctx context.Context, r model.Resource) (*float64, *flo
 	x := c.readGPS(ctx, r, "")
 	return x.Lat, x.Lon, x.Err
 }
-func (c *CloudClient) readGPS(ctx context.Context, r model.Resource, raw string) (x GPSReading) {
+func (c *CloudClient) readGPS(ctx context.Context, r model.Resource, raw string) (x source.GPSReading) {
 	var tags model.EXIF
-	x.Lat, x.Lon, x.Err = readMetadata(r, func(start, n int64) ([]byte, error) { return c.gpsBytes(ctx, r, start, n, raw) }, &tags)
+	x.Lat, x.Lon, x.Err = source.ReadMetadata(r, func(start, n int64) ([]byte, error) { return c.gpsBytes(ctx, r, start, n, raw) }, &tags)
 	if tags != (model.EXIF{}) {
 		x.EXIF = &tags
 	}
 	return x
 }
-func readMetadata(r model.Resource, fetch rangeReader, info *model.EXIF) (*float64, *float64, error) {
-	ext := strings.ToLower(path.Ext(r.Name))
-	video := videoExts[strings.TrimPrefix(ext, ".")]
-	if r.Size <= 0 || (!video && !photoExts[strings.TrimPrefix(ext, ".")]) {
-		return nil, nil, nil
-	}
-	n := min(int64(gpsWindow), r.Size)
-	heif := ext == ".heic" || ext == ".heif"
-	if heif {
-		n = min(n, 16<<10)
-	}
-	head, err := fetch(0, n)
-	if err != nil {
-		return nil, nil, err
-	}
-	read := func(b []byte) (*float64, *float64) { return imageInfo(b, info) }
-	if video {
-		read = videoGPS
-	}
-	if heif {
-		if len(findBox(head, "meta")) == 0 && r.Size > n {
-			more, err := fetch(n, min(r.Size, gpsWindow)-n)
-			if err != nil {
-				return nil, nil, err
-			}
-			head = append(head, more...)
-			n = int64(len(head))
-		}
-		_, _, lat, lon, err := readHEIFInfo(head, r.Size, fetch, info)
-		if err != nil || lat != nil {
-			return lat, lon, err
-		}
-		if n < min(r.Size, gpsWindow) {
-			more, err := fetch(n, min(r.Size, gpsWindow)-n)
-			if err != nil {
-				return nil, nil, err
-			}
-			head = append(head, more...)
-			n = int64(len(head))
-		}
-	}
-	lat, lon := read(head)
-	if lat == nil && n < r.Size && (video || heif) {
-		start := max(n, r.Size-gpsWindow)
-		tail, err := fetch(start, r.Size-start)
-		if err != nil {
-			return nil, nil, err
-		}
-		if start == n {
-			tail = append(head, tail...)
-		}
-		lat, lon = read(tail)
-	}
-	if video && lat == nil && len(head) >= 8 && string(head[4:8]) == "ftyp" {
-		return movieMetadataGPS(head, r.Size, fetch)
-	}
-	return lat, lon, nil
-}
-
-type MetadataSource interface {
-	GPSBatch(context.Context, []model.Resource, int) []GPSReading
-}
-type GPSReading struct {
-	EXIF     *model.EXIF
-	Lat, Lon *float64
-	Err      error
-}
-
 func (c *CloudClient) gpsLinks(ctx context.Context, rs []model.Resource) ([]string, error) {
 	refs := make([]galleryRef, len(rs))
 	for i, r := range rs {
@@ -211,8 +94,8 @@ func (c *CloudClient) gpsLinks(ctx context.Context, rs []model.Resource) ([]stri
 
 // GPSBatch keeps session preparation serialized, then shares the prepared
 // cookie jar across independent bounded GETs. Results preserve input order.
-func (c *CloudClient) GPSBatch(ctx context.Context, rs []model.Resource, workers int) []GPSReading {
-	out := make([]GPSReading, len(rs))
+func (c *CloudClient) GPSBatch(ctx context.Context, rs []model.Resource, workers int) []source.GPSReading {
+	out := make([]source.GPSReading, len(rs))
 	if len(rs) == 0 {
 		return out
 	}

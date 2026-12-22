@@ -14,10 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/internal/browserhttp"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
+	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
 
 // CloudEndpoints holds the Huawei Mobile Cloud private web gallery API paths.
@@ -355,12 +356,12 @@ func (c *CloudClient) galleryAsset(f cloudFile) model.Asset {
 	}
 	var takenLocal, takenOffset string
 	if f.ShotTime != "" {
-		if l, off, ok := ParseTaken(f.ShotTime); ok {
+		if l, off, ok := source.ParseTaken(f.ShotTime); ok {
 			takenLocal, takenOffset = l, off
 		}
 	}
 	if takenLocal == "" && f.CreateTime > 0 {
-		takenLocal, takenOffset, _ = ParseTaken(time.UnixMilli(f.CreateTime).Local().Format(time.RFC3339))
+		takenLocal, takenOffset, _ = source.ParseTaken(time.UnixMilli(f.CreateTime).Local().Format(time.RFC3339))
 	}
 	albums := append([]string(nil), f.AlbumIDs...)
 	if len(albums) == 0 && f.AlbumID != "" {
@@ -420,7 +421,7 @@ func (c *CloudClient) ListResources(ctx context.Context, assetID string) ([]mode
 	c.galleryMu.Lock()
 	defer c.galleryMu.Unlock()
 	if c.listing == nil || c.listing.albums[assetID] == "" {
-		return nil, ErrNotFound
+		return nil, source.ErrNotFound
 	}
 	refs := []galleryRef{{AlbumID: c.listing.albums[assetID], UniqueID: assetID}}
 	files, err := c.details(ctx, refs)

@@ -39,22 +39,3 @@ func ProfileDir(root, profile string) string {
 	}
 	return filepath.Join(root, "profiles", profile)
 }
-
-// AddressDB resolves one gazetteer for all providers. Keep using an existing
-// Huawei database in place so custom entries survive upgrades without copying.
-func AddressDB() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	root := filepath.Join(home, ".cloudphotos")
-	shared := filepath.Join(root, "addresses.sqlite")
-	for _, path := range []string{shared, filepath.Join(root, "huawei", "addresses.sqlite")} {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		} else if !os.IsNotExist(err) {
-			return "", err
-		}
-	}
-	return shared, nil
-}

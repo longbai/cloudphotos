@@ -5,9 +5,7 @@ package oppo
 import (
 	"bufio"
 	"context"
-
 	_ "embed"
-
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
 	"time"
 )
 

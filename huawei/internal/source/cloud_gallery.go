@@ -12,8 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
+	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
 
 const galleryPageSize = 1000
@@ -158,7 +159,7 @@ func (c *CloudClient) OpenStream(ctx context.Context, res model.Resource, offset
 
 func (c *CloudClient) openRange(ctx context.Context, res model.Resource, offset, length int64) (io.ReadCloser, error) {
 	if res.SourceKey != c.key {
-		return nil, fmt.Errorf("resource belongs to another cloud profile: %w", ErrNotFound)
+		return nil, fmt.Errorf("resource belongs to another cloud profile: %w", source.ErrNotFound)
 	}
 	if offset < 0 || res.Size >= 0 && offset > res.Size {
 		return nil, fmt.Errorf("invalid gallery offset")
@@ -346,7 +347,7 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 		case resp.StatusCode == 401 || resp.StatusCode == 403:
 			return nil, fmt.Errorf("%w (HTTP %d)", errLinkRejected, resp.StatusCode)
 		case resp.StatusCode == 404:
-			return nil, ErrNotFound
+			return nil, source.ErrNotFound
 		default:
 			return nil, fmt.Errorf("download returned HTTP %d", resp.StatusCode)
 		}

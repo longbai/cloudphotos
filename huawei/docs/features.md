@@ -9,10 +9,7 @@
 | 浏览统计 | `list`、`info`、`albums -s`、`places`、`keywords`、`labels`、`persons` | 读取当前索引。同名相册分列，选择时用 `--album-id` |
 | 搜索与检查 | `query`、`inspect ID`、`show ID`、`dump`、`uuid` | 组合条件，查看详细元数据，批量输出报表和 ID。show 展示本地记录 |
 | 导入 | `import PATH...` | 将目录、ZIP 注册到离线 Profile 并建立索引。原件留在原处，导出时需能访问原路径 |
-| 批量编辑 | `edit` 或 `batch-edit` | 标题、描述、收藏、关键词、人物名、标签、本地相册、经纬度和地点名称 |
-| 校正时间 | `timewarp` | 按秒偏移拍摄时间、指定本地时间或修正时区偏移量 |
-| 补定位 | `add-locations` | 在指定时间窗口内选择拍摄时间最近、有可靠坐标的项目。推算结果单独标记 |
-| 对比和同步 | `compare`、`sync` | 按主资源 SHA-256 比较完整内容，跨 Profile 复制本地元数据 |
+| 对比 | `compare` | 按主资源 SHA-256 比对两个 Profile，只读 |
 | 备份 | `template`、`export` | 模板、预演、增量更新、传输重试、JSON/XMP 旁车 |
 | 检查备份 | `exportdb DEST`、`orphans DEST`、`verify DEST` | 分别查看导出记录、列出未登记文件、校验受管文件摘要。不会自动清理文件 |
 
@@ -33,36 +30,17 @@ cloudphotos huawei uuid --favorite | cloudphotos huawei export ~/Pictures/Huawei
 - 文件名和地点默认按子串忽略大小写。`--case-sensitive` 开启精确大小写，正则默认区分大小写，`-i` 可忽略大小写。地理半径基于原始坐标，单位为公里，默认 1 公里。
 - `uuid` 输出本库 ID。`--uuid-from-file` 和 `--skip-uuid-from-file` 每行一个 ID，忽略空行和以 # 开头的注释。路径 `-` 读取标准输入。空的包含清单选中零项。
 
-## 编辑、校时与定位
-
-```sh
-cloudphotos huawei edit --favorite --add-keyword 精选 --add-album 精选 --details
-cloudphotos huawei edit --id "$ID" --set-title 日落 --set-favorite --add-person 小明 --add-label 风景
-cloudphotos huawei edit --id "$ID" --set-gps 30.259,120.139 --set-place 西湖
-cloudphotos huawei timewarp --album 旅行 --shift=-1h --offset +08:00
-cloudphotos huawei add-locations --window 5m --details
-cloudphotos huawei query --inferred-gps --details
-cloudphotos huawei query --local-edits --count
-cloudphotos huawei edit --inferred-gps --reset-gps
-cloudphotos huawei edit --id "$ID" --reset
-```
-
-这些修改命令默认仅预览，`--details` 输出拟保存的本地覆盖值。确认范围后给对应命令添加 `--apply`。未指定筛选条件时处理整个在库集合。`--reset-gps` 清除本地坐标、推算标记和地点覆盖值。`--reset` 清除此项全部本地修改，恢复来源值。
-
-SQLite 将本地修改与来源扫描结果分开保存。相同 ID 且来源版本未变时，重新扫描仍能看到修改。原始 GPS 缓存不受影响。调整 `--offset` 只更改时区标记。计算定位时，时区已知的记录按绝对时间互比，其余仅在本地时间之间比较。已有坐标、GPS 待检查及缺少时间的项目跳过。已推算坐标不作下一次推算的依据。拍摄时间可能来自云端创建时间，行车、跨时区等情况下可能推算错误。
-
 ## 跨库工作流
 
 ```sh
 cloudphotos huawei --profile archive import ~/Pictures/Archive --digest
 cloudphotos huawei compare default archive --details
-cloudphotos huawei --profile archive sync default --details
 cloudphotos huawei exportdb ~/Pictures/Huawei --details
 cloudphotos huawei orphans ~/Pictures/Huawei
 cloudphotos huawei verify ~/Pictures/Huawei
 ```
 
-`compare` 对相同摘要的副本逐个配对。没有摘要的项目单独列出。多组件项目仅比较主文件。`--profile archive sync default` 从 default 复制到 archive，只匹配来源库中唯一的主文件摘要，跳过未计算或有歧义的项目。会采用来源的可用标题、描述、收藏、拍摄时间和坐标，合并关键词、人物、标签和相册名。使用 `--apply` 保存到目标库。此命令不会传输媒体或删除相册。
+`compare` 对相同摘要的副本逐个配对。没有摘要的项目单独列出。多组件项目仅比较主文件。
 
 `orphans` 扫描已导出目录内没有登记在清单中的常规文件，跳过管理目录和符号链接。这些文件可能是有意放入的其他文件，不会自动删除。
 
@@ -96,7 +74,7 @@ cloudphotos huawei export ~/Pictures/Huawei "${filters[@]}" --update --report ru
 | 时间 | --year、--from、--before、--from-date、--to-date | 日期用 YYYY-MM-DD。from-date 等同 from，to-date 包含当天，before 不含当天，两种上界不能并用 |
 | 类型 | --only-photos、--only-movies、--type | 前两者分别等价于 --type photo 和 --type video，动态照片主项按照片计 |
 | 属性 | --favorite、--not-favorite、--edited、--live、--has-raw、--screenshot | 仅依据已确认的属性，未知值不匹配正向或反向条件 |
-| 元数据 | --keyword、--person、--place、--label、--title、--description | 使用来源字段及本地编辑值，不自动上传照片做识别 |
+| 元数据 | --keyword、--person、--place、--label、--title、--description | 使用来源字段，不自动上传照片做识别 |
 | 大小与完整性 | --min-size、--max-size、--duplicate、--missing | 大小按主资源字节数，重复检测按原始组件集合的角色及 SHA-256，缺摘要时报告未判定数。离线磁盘、登录失效不算丢失 |
 | 结果 | --count、--details、--newest-first、--limit、--json、--format csv | --json 等同 --format json。先去重再排序和截取，--count 统计截取后的项目数。--details 包含来源、相册、组件、质量及字段可用性 |
 

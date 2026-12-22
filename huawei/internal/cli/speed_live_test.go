@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/catalog"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/gallery/catalog"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/storage"
 )
 

@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
 
 func TestSharedAddressIndex(t *testing.T) {
 	cfg, src := t.TempDir(), t.TempDir()
 	file := filepath.Join(cfg, "places.csv")
-	db := filepath.Join(cfg, "addresses.sqlite")
-	t.Setenv("HUAWEIPHOTOS_ADDRESS_FILE", "")
+	db := filepath.Join(cfg, ".cloudphotos", "addresses.sqlite")
+
 	header := "country,name_zh,name_en,lat,lon,aliases,radius_m\n"
 	writeFile(t, file, []byte(header+"TH,曼谷,Bangkok,13.754,100.501,Krung Thep|City,25000\nMY,吉隆坡,Kuala Lumpur,3.141,101.687,KL|City,25000\n"))
 	writeFile(t, filepath.Join(src, "A.jpg"), []byte("jpg"))
@@ -74,9 +74,7 @@ func TestAutomaticAddressDatabase(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, key := range []string{"GPS2CITY_DB", "HUAWEIPHOTOS_ADDRESS_DB", "HUAWEIPHOTOS_ADDRESS_FILE"} {
-		t.Setenv(key, "")
-	}
+
 	root := filepath.Join(home, ".cloudphotos")
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
@@ -90,7 +88,7 @@ func TestAutomaticAddressDatabase(t *testing.T) {
 	if err = z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(root, "huawei", "cache", "cities15000.zip"), buf.Bytes())
+	writeFile(t, filepath.Join(root, "cache", "cities15000.zip"), buf.Bytes())
 	lookup := func() {
 		t.Helper()
 		out, stderr, code, err := runCLI(t, "", "address", "lookup", "合肥")
@@ -100,11 +98,7 @@ func TestAutomaticAddressDatabase(t *testing.T) {
 	}
 	lookup()
 	db := filepath.Join(root, "addresses.sqlite")
-	if err := os.Rename(db, filepath.Join(root, "huawei", "addresses.sqlite")); err != nil {
+	if _, err := os.Stat(db); err != nil {
 		t.Fatal(err)
-	}
-	lookup()
-	if _, err := os.Stat(db); !os.IsNotExist(err) {
-		t.Fatal("duplicated existing database", err)
 	}
 }

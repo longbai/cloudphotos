@@ -17,7 +17,26 @@ cloudphotos huawei --help
 cloudphotos oppo --help
 ```
 
-原有两个独立 CLI 入口已移除。旧脚本应改用 `cloudphotos apple` 或 `cloudphotos huawei`，并更新 JSON 读取方式。原有索引、授权会话与导出清单仍使用原路径。
+## 只读和自动更新
+
+三端只读取相册、照片和元数据。拍摄坐标取自图库或原件的元数据。已有坐标可反查地名，缺失坐标保留为空。程序不获取设备的实时位置，也不根据相邻照片推算位置。
+
+查询、预览和导出前自动检查一次图库。华为先核对版本和数量，OPPO 分页核对清单。新增和变更的文件会补读元数据，未完成的读取会重试。Apple 每次打开系统照片库，iCloud 更新进度由系统管理。无需手动同步。
+
+云端刷新失败时会在标准错误提示，并在有可用索引时继续读取。账号不匹配时停止。仅查看缓存用 `thumb --local-only`。离线目录和 ZIP 通过 `scan` 重新建索引。
+
+## 图库隔离和并发查询
+
+Apple 读取系统 Photos 图库和原生地点索引。华为和 OPPO 分别读取 `~/.cloudphotos/huawei/catalog.sqlite` 和 `~/.cloudphotos/oppo/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
+
+```sh
+cloudphotos oppo query --address 合肥 --only-photos --count --json
+cloudphotos query --providers apple,huawei,oppo --address 合肥 --only-photos --count --json
+```
+
+`--address` 精确匹配地点或国家，`--place` 匹配地名子串。并发命令只读取所选厂商的默认图库，结果按厂商分组，`--limit` 对每家分别生效。某个图库不可用时，其他结果仍会返回，错误写入标准错误，退出码为 4。
+
+华为和 OPPO 共用下载和校验逻辑。使用 `cloudphotos-index.json` 描述离线来源，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
 
 ## 查询、选片和原件导出
 
@@ -54,9 +73,9 @@ cloudphotos "$V" verify "$DEST" --json
 ```
 
 - Apple 用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。
-- 华为用 `--profile` 选择索引，首次使用可执行 `cloudphotos huawei auth login`。日常查询读取本地索引。地名反查使用 [gps2city](gps2city/)。华为编辑仅作用于本地索引。
+- 华为用 `--profile` 选择索引，首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
 - OPPO 仅在首次或重新登录时使用 macOS 或 Linux 上的独立 Chrome 配置。登录后的扫描、预览与下载全部使用 Go。运行 `cloudphotos oppo auth login`，用 OPPO 手机扫描终端二维码并确认，在专用 Chrome 窗口完成相册授权。窗口自动关闭后由 Go 扫描。
-- 华为和 OPPO 会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。已有索引用 `scan --gps-only` 补扫，使用 `query --details --json` 离线查看。
+- 华为和 OPPO 会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。使用 `query --details --json` 查看。
 - 厂商缓存位于 `~/.cloudphotos/<厂商名>/`。
 
 ## Codex 技能

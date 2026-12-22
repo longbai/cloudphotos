@@ -13,7 +13,7 @@
 - **项目（Asset）**：图库中的逻辑媒体单元（如一张普通照片、一段视频，或一张包含静态图与短视频的动态照片）。
 - **组件 / 资源（Resource）**：隶属于某个项目的具体物理文件，按角色（`role`）区分，如 `original`（原件主文件）、`live_video`（动态照片独立视频）、`edited`（编辑版本）、`raw`（RAW 原片）。
 - **快照（Snapshot）**：一次完整扫描完成后原子发布的只读本地索引版本，`query`、`template`、`export` 均基于固定快照执行。
-- **清单（Manifest）**：位于导出目标目录 `DEST/.huaweiphotos/manifest.sqlite` 的导出账本，用于增量判断与脱离账号的离线校验。
+- **清单（Manifest）**：位于导出目标目录 `DEST/.cloudphotos/manifest.sqlite` 的导出账本，用于增量判断与脱离账号的离线校验。
 
 ---
 
@@ -170,11 +170,11 @@
 - **路径包含禁止**：导出前解析真实路径（`filepath.EvalSymlinks`），若来源目录与导出目标目录 `DEST` 相同或互相包含，立即拒绝并返回退出码 `2`。
 - **符号链接逃逸防护**：写入任何子目录或文件前，校验 `DEST` 内部路径链不存在指向 `DEST` 外部的符号链接。
 - **清单初始化与模式门禁**：
-  - 首次向新目录（不存在 `DEST/.huaweiphotos/manifest.sqlite`）导出时，允许不带 `--update` 直接执行，创建清单并写入绑定的来源身份标识。
-  - 若 `DEST/.huaweiphotos/manifest.sqlite` 已存在：
+  - 首次向新目录（不存在 `DEST/.cloudphotos/manifest.sqlite`）导出时，允许不带 `--update` 直接执行，创建清单并写入绑定的来源身份标识。
+  - 若 `DEST/.cloudphotos/manifest.sqlite` 已存在：
     1. 校验清单绑定的来源与当前 Profile 来源是否一致，不一致则报错返回退出码 `2`。
     2. 必须显式指定 `--update`、`--only-new` 或 `--update-errors` 三者之一，否则拒绝写入并返回退出码 `2`。
-- **单写入者互斥锁**：在 `DEST/.huaweiphotos/` 下获取进程级文件锁，防止两个 `export` 进程同时写入同一目标目录。
+- **单写入者互斥锁**：在 `DEST/.cloudphotos/` 下获取进程级文件锁，防止两个 `export` 进程同时写入同一目标目录。
 
 ### FR-EXP-02：确定性路径冲突消解（M1/M2）
 - 大小写不敏感兼容：路径冲突检测默认按大小写折叠（case-folding，兼容 macOS APFS 默认模式与外接盘）进行比较。
@@ -191,7 +191,7 @@
 - `--dry-run` 严格只读保证：
   - 不请求云端媒体下载流；
   - 若 `DEST` 尚不存在，**不创建 `DEST` 目录**；
-  - 不创建或修改 `DEST/.huaweiphotos/manifest.sqlite` 及锁文件。
+  - 不创建或修改 `DEST/.cloudphotos/manifest.sqlite` 及锁文件。
 
 ### FR-EXP-04：增量更新模式与质量/组件策略（M1-M3）
 - **三种增量模式（两两互斥，同时传入返回退出码 `2`；均只作用于当前筛选条件命中的项目集合）**：
@@ -210,7 +210,7 @@
 
 ### FR-EXP-05：原子落盘、断点恢复与错误隔离（M1/M2）
 - **两阶段无覆盖落盘流程**：
-  1. 在目标文件所在同级目录（或 `DEST/.huaweiphotos/tmp/` 同文件系统内）创建临时文件。
+  1. 在目标文件所在同级目录（或 `DEST/.cloudphotos/tmp/` 同文件系统内）创建临时文件。
   2. 流式复制字节，同步计算 SHA-256 摘要与实际字节长度；若数据源提供了预期长度或摘要，流结束时立即比对，不符则丢弃临时文件并记为失败。
   3. 在 `manifest.sqlite` 的 `outputs` 表写入 `pending_commit` 待提交记录（含临时文件信息、预期目标路径、计算出的 SHA-256 与大小）。
   4. 执行无覆盖原子重命名落盘：若此时发现目标路径文件已被用户外部修改（与清单历史记录不符）或源文件版本发生变化需保留历史，**保留磁盘既有旧文件**，为新版本分配带后缀的新路径落盘。
@@ -237,7 +237,7 @@
 
 ### FR-VER-01：`verify` 独立离线核验（M1/M2）
 - 命令形式：`cloudphotos huawei verify <DEST> [--format text|json|jsonl|csv]`。
-- **零外部依赖**：仅读取 `DEST/.huaweiphotos/manifest.sqlite` 中状态为 `committed` 的受管输出记录（含媒体文件与受管旁车文件）并核对 `DEST` 下的实际文件。**不需要登录账号，不需要网络连接，也不依赖用户配置目录下的 `catalog.sqlite`**（可将移动硬盘挂载到另一台电脑上直接执行 `cloudphotos huawei verify /Volumes/Backup/Huawei`）。
+- **零外部依赖**：仅读取 `DEST/.cloudphotos/manifest.sqlite` 中状态为 `committed` 的受管输出记录（含媒体文件与受管旁车文件）并核对 `DEST` 下的实际文件。**不需要登录账号，不需要网络连接，也不依赖用户配置目录下的 `catalog.sqlite`**（可将移动硬盘挂载到另一台电脑上直接执行 `cloudphotos huawei verify /Volumes/Backup/Huawei`）。
 - 逐项检查内容：
   1. 目标相对路径是否存在且为常规文件（拒绝逃逸符号链接）；
   2. 实际字节大小是否与清单记录一致；
@@ -250,7 +250,7 @@
   - `corrupted`：文件大小不符或 SHA-256 摘要不匹配；
   - `unreadable`：权限不足或磁盘 I/O 错误导致无法完成读取。
 - **只读与修复联动**：`verify` 绝不自动修改或删除磁盘上的用户文件。对于检测出 `missing` 或 `corrupted` 的记录，可在清单中标记需重查状态（或在下次 `export --update` 时识别），使得下一次运行 `export <DEST> --update` 时强制绕过快速跳过逻辑，重新核对并补齐/另存修复异常项。
-- 全部受管文件均为 `ok` 时返回退出码 `0`；存在任意一项 `missing`、`corrupted` 或 `unreadable` 时返回退出码 `5`；若 `DEST` 参数非有效导出目录（不存在 `.huaweiphotos/manifest.sqlite`）返回退出码 `2`，清单数据库损坏或无法打开返回退出码 `1`。
+- 全部受管文件均为 `ok` 时返回退出码 `0`；存在任意一项 `missing`、`corrupted` 或 `unreadable` 时返回退出码 `5`；若 `DEST` 参数非有效导出目录（不存在 `.cloudphotos/manifest.sqlite`）返回退出码 `2`，清单数据库损坏或无法打开返回退出码 `1`。
 
 ---
 

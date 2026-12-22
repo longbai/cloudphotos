@@ -21,12 +21,12 @@
 
 ## 登录同步与定位
 
-- `auth login` 在验证和保存会话后自动同步。第一次建立完整清单。后续登录检查图库版本与照片、视频计数，均匹配时跳过清单下载。版本缺失、变化或旧数据库首次升级时重新分页核对，按唯一 ID 识别新增项目，保留已消失项目的缺失标记。`scan` 可以主动刷新全量清单。
+- `auth login` 在验证和保存会话后自动同步。第一次建立完整清单。后续登录和每次读取图库前检查图库版本与照片、视频计数，均匹配时跳过清单下载。版本缺失、变化或旧数据库首次升级时重新分页核对，按唯一 ID 识别新增项目，保留已消失项目的缺失标记。`scan` 可以主动刷新全量清单。
 - `auth login --skip-scan` 仅登录。`auth login --skip-gps` 和 `scan --skip-gps` 不为定位请求原文件。清单发布后可随时 Ctrl+C 暂停定位扫描，使用 `scan --gps-only` 继续。会话过期时重新登录即可。可另开终端运行 `info` 检查进度。
 - 云端坐标优先。JPEG 检查文件头的 EXIF/TIFF。HEIC/HEIF 先读 16 KiB 文件头，必要时扩展到 128 KiB。解析 `meta/iinf/infe` 找到 Exif 项的 ID，按 `iloc` 指定的偏移和长度分段读取，解析 TIFF 的 GPS 信息。单次请求最多 128 KiB，Exif 总量上限 2 MiB。仍未找到坐标时再兼容检查文件头尾。旧版本只看文件首尾，会漏掉文件中部的 Exif。新版 HEIC/HEIF 使用独立缓存版本，原有有效坐标继续保留。
 - 只补查某段行程可运行 `cloudphotos huawei scan --gps-only --from 2026-10-30 --before 2026-11-02 --gps-workers 2`。起始日包含，结束日不包含，日期取自图库记录。去掉日期限制后继续补查全库。
-- 每项单独提交到当前 Profile 的 SQLite。原始坐标和地址存入 assets，gps_cache 以 SHA-256 为主键依据，缺少摘要时用文件 ID 和版本。成功但未检测到 GPS 的结果也会缓存。没有可靠版本时不跨扫描复用。网络错误不会当作无 GPS 缓存。注销会保留本地索引和坐标，请保护好数据库及包含定位信息的导出文件。
-- `places` 列出已有地点。`query --place 杭州 --details --json` 可查看坐标与地址。`export ~/Pictures/Hangzhou --place 杭州 --update` 按同一条件导出。筛选按已保存地点名称的子串匹配，不需要联网。下载原件需要有效会话。
+- 每项单独提交到当前 Profile 的 SQLite。坐标和 EXIF 存入 `assets`，地址按经纬度缓存在本库的 `photo_addresses`。`metadata_key` 优先使用 SHA-256，缺少摘要时用文件 ID 和版本。成功但未检测到 GPS 的结果也会缓存。没有可靠版本时不跨扫描复用。网络错误不会当作无 GPS 缓存。注销会保留本地索引和坐标，请保护好数据库及包含定位信息的导出文件。
+- `places` 列出已有地点。`query --place 杭州 --details --json` 可查看坐标与地址。`export ~/Pictures/Hangzhou --place 杭州 --update` 按同一条件导出。刷新后在本地按已保存地点名称的子串匹配。下载原件需要有效会话。
 - [gps2city](https://github.com/longbai/cloudphotos/tree/main/gps2city) 使用 [AreaCity](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov/releases/tag/2025.251231.260403) 简化边界估算中国行政区，仅在判断边界时把 WGS84 近似转换为 GCJ-02。边界可能有误差。
 - 全球地名来自 [GeoNames](https://www.geonames.org/)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。导入时筛选居民点并建立别名和空间索引。紧凑包的别名无语言标记，中文栏选首个纯汉字别名，英文栏取 ASCII 地名，可能为转写。国家按最近点归属推断。城市和国家匹配均不提供精确行政边界或门牌地址。
 - 可用 UTF-8 CSV 补充地标。表头为 `country,name_zh,name_en,latitude,longitude,aliases,radius_m`。国家为两位代码，别名以竖线隔开，均可省略。名称至少填一种。半径默认 500 米。坐标采用 WGS84。相同国家、中英文名及坐标再次导入会更新别名和半径。
@@ -34,7 +34,7 @@
 
 ## 视频 GPS 来源
 
-优先检查华为云文件详情 `/album/queryCloudFileName` 的 `latitude`、`longitude`，其次复用本机 `gps_cache`，缺少结果再读取原视频。云端的 `country`、`province`、`city`、`places` 只作为文字地点保留。手机端可在[华为相机设置](https://consumer.huawei.com/cn/support/content/zh-cn16070224/)开启地理位置记录，拍摄后在图库上滑查看。手机显示的位置与云端详情字段可能不同。
+优先检查华为云文件详情 `/album/queryCloudFileName` 的 `latitude`、`longitude`，其次复用本机同版本照片的定位记录，缺少结果再读取原视频。云端的 `country`、`province`、`city`、`places` 只作为文字地点保留。手机端可在[华为相机设置](https://consumer.huawei.com/cn/support/content/zh-cn16070224/)开启地理位置记录，拍摄后在图库上滑查看。手机显示的位置与云端详情字段可能不同。
 
 ### 原文件里如何读位置
 
@@ -43,7 +43,7 @@
 | [Android MP4 用户数据](https://developer.android.com/reference/android/media/MediaMetadataRetriever#METADATA_KEY_LOCATION) 与 [Apple QuickTime 元数据](https://developer.apple.com/documentation/quicktime-file-format/location_metadata) | 识别 `©xyz`、`com.apple.quicktime.location.ISO6709` 等字段中常见的有符号十进制度文本。程序匹配文本格式，不要求字段名。 |
 | [3GPP loci](https://ffmpeg.org/doxygen/trunk/movenc_8c_source.html#l05122) | 解码大端有符号 16.16 定点数，先经度、后纬度。只接受拍摄地角色 0，排除其他角色、非法范围和零坐标对。 |
 | [GoPro GPMF](https://github.com/gopro/gpmf-parser) | 根据 [MP4 样本表](https://developer.apple.com/documentation/quicktime-file-format/sample-to-chunk_atom) 读取非分片 `gpmd` 轨道。对 `GPS5` 按 `SCAL` 还原数值，只接受 `GPSF` 为 2 或 3 的有效定位。图库保存第一个有效点，可能晚于开拍时间，不能代表完整路线。 |
-| [XMP 中的 EXIF 扩展](https://developer.adobe.com/xmp/docs/xmp-namespaces/exif/)、其他轨道和外部数据 | 可另查 XMP 的 GPSLatitude、GPSLongitude，厂商的 GPS9、字幕、外置 GPX 等。当前程序没有通用解码这些来源。外置轨迹需校准时区和设备时间。按相邻照片时间推算的结果用 `--inferred-gps` 区分。 |
+| [XMP 中的 EXIF 扩展](https://developer.adobe.com/xmp/docs/xmp-namespaces/exif/)、其他轨道和外部数据 | 可另查 XMP 的 GPSLatitude、GPSLongitude，厂商的 GPS9、字幕、外置 GPX 等。当前程序没有通用解码这些来源。外置轨迹需校准时区和设备时间。不按相邻照片推算坐标。 |
 
 云端扫描先检查文件头尾各最多 128 KiB。同一片段内优先使用 ISO 6709 文本，再查二进制 `loci`。仍未命中时，按 MP4 数据块长度跳过 `mdat`，检查 `moov` 中的 `udta`、`meta` 和可识别的 GoPro 轨道。为了限制流量，容器检查最多额外请求 12 次，每个元数据块最多检查 128 KiB。GoPro 仅支持能在探测窗口识别、轨道描述不超过 128 KiB 的常见布局，最多读取 512 个遥测样本、共 4 MiB。未命中不证明文件内没有位置。网络失败可续扫。
 

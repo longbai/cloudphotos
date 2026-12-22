@@ -10,18 +10,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/cloud"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
 )
-
-// Preview is a derivative only. Never pass it to the original export pipeline.
-type Preview struct {
-	JPEG []byte
-	Err  error
-}
 
 // Previews requests the web gallery's list or LCD rendition, never type 0.
 // Preserve input order even when Huawei returns links out of order.
-func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, large bool) ([]Preview, error) {
+func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, large bool) ([]cloud.Preview, error) {
 	if len(resources) == 0 || len(resources) > 12 {
 		return nil, fmt.Errorf("expected 1 to 12 preview resources")
 	}
@@ -74,7 +69,7 @@ func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, 
 }
 
 // Called under galleryMu. Keep preparation, link lookup and GETs on the same jar.
-func (c *CloudClient) previewBatch(ctx context.Context, refs []galleryRef, large, retry bool) ([]Preview, error) {
+func (c *CloudClient) previewBatch(ctx context.Context, refs []galleryRef, large, retry bool) ([]cloud.Preview, error) {
 	if large || retry {
 		if err := c.prepareDownload(ctx); err != nil {
 			return nil, err
@@ -101,7 +96,7 @@ func (c *CloudClient) previewBatch(ctx context.Context, refs []galleryRef, large
 		}
 		links[u.UniqueID] = u.URL
 	}
-	result := make([]Preview, len(refs))
+	result := make([]cloud.Preview, len(refs))
 	jobs := make(chan int, len(refs))
 	for i := range refs {
 		jobs <- i
@@ -116,7 +111,7 @@ func (c *CloudClient) previewBatch(ctx context.Context, refs []galleryRef, large
 					result[i].Err = fmt.Errorf("preview unavailable")
 					continue
 				}
-				result[i].JPEG, result[i].Err = c.previewJPEG(ctx, url, large)
+				result[i].Data, result[i].Err = c.previewJPEG(ctx, url, large)
 			}
 		})
 	}

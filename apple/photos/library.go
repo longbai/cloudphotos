@@ -224,7 +224,7 @@ func assetSQL(tx *sql.Tx, o Filter) (string, error) {
 
 func walk(root, path string, o Filter, visit func(Asset) error) error {
 	var terms searchIndex
-	if o.Search || len(o.Label) > 0 || len(o.Place) > 0 {
+	if o.Search || o.Address != "" || len(o.Label) > 0 || len(o.Place) > 0 {
 		var err error
 		terms, err = readSearch(path)
 		if err != nil {

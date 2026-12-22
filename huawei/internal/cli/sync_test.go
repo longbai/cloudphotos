@@ -3,18 +3,19 @@ package cli_test
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/longbai/cloudphotos/huawei/internal/cli"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/longbai/cloudphotos/internal/gallery/testdata"
 )
 
 func TestLoginIncrementalGPS(t *testing.T) {
 	cfg := t.TempDir()
 	const base = "https://cloud.huawei.test"
 	generation, lists := 1, 0
-	data := map[string][]byte{"p1": []byte("no EXIF"), "p2": cli.CameraFixture(), "v": append(make([]byte, 300000), []byte("©xyz+30.2590+120.1390/")...)}
+	data := map[string][]byte{"p1": []byte("no EXIF"), "p2": testdata.CameraFixture(), "v": append(make([]byte, 300000), []byte("©xyz+30.2590+120.1390/")...)}
 	var mu sync.Mutex
 	probes := map[string]int{}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,25 +94,28 @@ func TestLoginIncrementalGPS(t *testing.T) {
 		t.Fatal("unchanged media fetched again")
 	}
 	generation = 2
-	login(4)
-	out, _, code, err := runCLIWithHTTP(t, cfg, client, "scan", "--gps-only", "--json")
-	if code != 0 || !strings.Contains(out, `"located": 2`) {
+	count, warnings, status, _ := runCLIWithHTTP(t, cfg, client, "query", "--count")
+	if status != 0 || strings.TrimSpace(count) != "3" || !strings.Contains(warnings, "refresh incomplete") {
+		t.Fatal(count, warnings, status)
+	}
+	out, _, code, err := runCLIWithHTTP(t, cfg, client, "query", "--count")
+	if code != 0 || strings.TrimSpace(out) != "3" || probes["v"] != 3 {
 		t.Fatalf("resume %v %s", err, out)
 	}
 	login(0)
 	if lists != 3 || probes["p1"] != 1 || probes["v"] != 3 || probes["p2"] != 1 {
 		t.Fatalf("unexpected calls %d %v", lists, probes)
 	}
-	out, _, code, err = runCLIWithHTTP(t, cfg, nil, "query", "--details", "--json", "--id", "p2")
-	if code != 0 || !strings.Contains(out, `"LensModel": "Prime"`) || !strings.Contains(out, `"Model": "Cam"`) {
+	out, _, code, err = runCLIWithHTTP(t, cfg, client, "query", "--details", "--json", "--id", "p2")
+	if code != 0 || !strings.Contains(out, `"lens_model": "Prime"`) || !strings.Contains(out, `"camera_model": "Cam"`) {
 		t.Fatal(err, out)
 	}
-	out, _, code, err = runCLIWithHTTP(t, cfg, nil, "query", "--address", "West Lake", "--details", "--json")
+	out, _, code, err = runCLIWithHTTP(t, cfg, client, "query", "--address", "West Lake", "--details", "--json")
 	if code != 0 || !strings.Contains(out, `"address_zh": "西湖"`) || !strings.Contains(out, `"id": "v"`) {
 		t.Fatalf("indexed cloud address: %v %s", err, out)
 	}
 	for place, id := range map[string]string{"西湖区": "v", "浦东新区": "p2"} {
-		out, _, code, err := runCLIWithHTTP(t, cfg, nil, "query", "--place", place, "--details", "--json")
+		out, _, code, err := runCLIWithHTTP(t, cfg, client, "query", "--place", place, "--details", "--json")
 		if code != 0 || !strings.Contains(out, `"id": "`+id+`"`) || !strings.Contains(out, `"latitude":`) {
 			t.Fatalf("offline query failed %v %s", err, out)
 		}

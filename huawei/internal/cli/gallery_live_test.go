@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/longbai/cloudphotos/huawei/internal/catalog"
+	"github.com/longbai/cloudphotos/internal/gallery/catalog"
 	"github.com/longbai/cloudphotos/internal/storage"
 )
 

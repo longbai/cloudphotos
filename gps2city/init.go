@@ -18,14 +18,11 @@ const citiesURL = "https://download.geonames.org/export/dump/cities15000.zip"
 
 // DefaultPath returns the per-user database shared by all applications.
 func DefaultPath() (string, error) {
-	if path := os.Getenv("GPS2CITY_DB"); path != "" {
-		return filepath.Abs(path)
-	}
-	dir, err := os.UserConfigDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "gps2city", "addresses.sqlite"), nil
+	return filepath.Join(home, ".cloudphotos", "addresses.sqlite"), nil
 }
 
 // Initialize uses an existing database, or creates one from a local ZIP/CSV.

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 )
 
 // DefaultIDBaseURL is the Huawei ID CAS portal used by cloud.huawei.com QR login.

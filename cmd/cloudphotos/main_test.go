@@ -24,8 +24,8 @@ func execute(t *testing.T, args ...string) string {
 func TestProviders(t *testing.T) {
 	cfg, src := t.TempDir(), t.TempDir()
 	for name, content := range map[string]string{
-		"A.jpg":                   "original",
-		"huaweiphotos-index.json": `{"assets":[{"id":"AA","type":"photo","taken":"2000-12-31T23:00:00+08:00","resources":[{"role":"original","path":"A.jpg","quality":"original"}]}]}`,
+		"A.jpg":                  "original",
+		"cloudphotos-index.json": `{"assets":[{"id":"AA","type":"photo","taken":"2000-12-31T23:00:00+08:00","resources":[{"role":"original","path":"A.jpg","quality":"original"}]}]}`,
 	} {
 		if err := os.WriteFile(filepath.Join(src, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -94,6 +94,60 @@ func TestDispatch(t *testing.T) {
 		var out bytes.Buffer
 		if run(context.Background(), args, &out, &out) == 0 {
 			t.Errorf("accepted %v", args)
+		}
+	}
+}
+
+func TestSeparateCatalogs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	csv := filepath.Join(home, "places.csv")
+	if err := os.WriteFile(csv, []byte("name_zh,name_en,lat,lon\n甲地,Alpha,30,110\n乙地,Beta,31,112\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	execute(t, "huawei", "address", "init", csv)
+	for _, vendor := range []string{"huawei", "oppo"} {
+		dir := t.TempDir()
+		coords := `"latitude":30,"longitude":110`
+		if vendor == "oppo" {
+			coords = `"latitude":31,"longitude":112`
+		}
+		name := vendor + ".jpg"
+		for path, data := range map[string]string{name: "fixture", "cloudphotos-index.json": `{"assets":[{"id":"same","type":"photo",` + coords + `,"path":"` + name + `"}]}`} {
+			if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		execute(t, vendor, "scan", "--source", dir)
+		if _, err := os.Stat(filepath.Join(home, ".cloudphotos", vendor, "catalog.sqlite")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".cloudphotos", vendor, "addresses.sqlite")); !os.IsNotExist(err) {
+			t.Fatal("unexpected per-provider gazetteer")
+		}
+	}
+	if got := execute(t, "oppo", "query", "--address", "Alpha", "--count"); strings.TrimSpace(got) != "0" {
+		t.Fatal(got)
+	}
+	got := execute(t, "query", "--providers", "oppo,huawei", "--address", "Alpha", "--only-photos", "--json")
+	var results map[string]struct {
+		Count int
+		Items []struct{ Name string }
+	}
+	if err := json.Unmarshal([]byte(got), &results); err != nil || len(results) != 2 || results["oppo"].Count != 0 || results["huawei"].Count != 1 || results["huawei"].Items[0].Name != "huawei.jpg" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestReadOnlyCommands(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, provider := range []string{"apple", "huawei", "oppo"} {
+		for _, op := range []string{"edit", "batch-edit", "timewarp", "add-locations", "sync", "create-album", "delete-album", "add-album"} {
+			var out, log bytes.Buffer
+			if run(context.Background(), []string{provider, op}, &out, &log) == 0 {
+				t.Errorf("%s accepts %s", provider, op)
+			}
 		}
 	}
 }

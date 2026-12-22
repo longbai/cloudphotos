@@ -12,7 +12,8 @@ import (
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
+	"github.com/longbai/cloudphotos/internal/gallery/source"
 	"github.com/longbai/cloudphotos/internal/storage"
 	_ "modernc.org/sqlite"
 )
@@ -77,31 +78,31 @@ func TestLiveVideoGPS(t *testing.T) {
 		var cloud, embedded, xyz, iso, loci, matched, head, tail, mid, failed int
 		for i, r := range rs {
 			f := files[refs[i].UniqueID]
-			if ValidGPS(f.Latitude, f.Longitude) {
+			if source.ValidGPS(f.Latitude, f.Longitude) {
 				cloud++
 			}
 			fetch := func(start, n int64) ([]byte, error) { return c.gpsBytes(t.Context(), r, start, n, links[i]) }
-			data, e := fetch(0, min(r.Size, gpsWindow))
+			data, e := fetch(0, min(r.Size, source.MetadataWindow))
 			if e != nil {
 				failed++
 				continue
 			}
-			x, y := videoGPS(data)
+			x, y := source.VideoGPS(data)
 			if x != nil {
 				head++
-			} else if r.Size > gpsWindow {
-				end, e := fetch(r.Size-gpsWindow, gpsWindow)
+			} else if r.Size > source.MetadataWindow {
+				end, e := fetch(r.Size-source.MetadataWindow, source.MetadataWindow)
 				if e != nil {
 					failed++
 					continue
 				}
-				x, y = videoGPS(end)
+				x, y = source.VideoGPS(end)
 				if x != nil {
 					tail++
 					data = end
 				} else {
 					// Walk the container, skipping large mdat/trak boxes by their declared sizes.
-					xx, yy, e := movieMetadataGPS(data, r.Size, fetch)
+					xx, yy, e := source.MovieMetadataGPS(data, r.Size, fetch)
 					if e != nil {
 						failed++
 						continue
@@ -117,7 +118,7 @@ func TestLiveVideoGPS(t *testing.T) {
 				continue
 			}
 			embedded++
-			if lx, _ := videoLoci(data); lx != nil {
+			if lx, _ := source.VideoLoci(data); lx != nil {
 				loci++
 			}
 			if coords[i][0].Valid && math.Abs(coords[i][0].Float64-*x) < 1e-7 && math.Abs(coords[i][1].Float64-*y) < 1e-7 {
@@ -126,7 +127,7 @@ func TestLiveVideoGPS(t *testing.T) {
 			if j := bytes.Index(data, []byte("\xa9xyz")); j >= 4 {
 				n := int(binary.BigEndian.Uint32(data[j-4:]))
 				if n >= 8 && n <= len(data)-(j-4) {
-					if xx, yy := videoGPS(data[j+4 : j-4+n]); xx != nil && *xx == *x && *yy == *y {
+					if xx, yy := source.VideoGPS(data[j+4 : j-4+n]); xx != nil && *xx == *x && *yy == *y {
 						xyz++
 					}
 				}

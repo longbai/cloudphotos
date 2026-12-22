@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
 )
 
 func TestThumbFirst(t *testing.T) {
@@ -25,6 +25,7 @@ func TestThumbFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kinds []string
+
 	var calls, preparations int
 	client := &http.Client{Transport: handlerTransport{h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.UserAgent(), "Mozilla/5.0 ") {
@@ -66,6 +67,12 @@ func TestThumbFirst(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"code": 0, "fileList": rows})
 				return
 			}
+			if req.Type != "1" && req.Type != "2" {
+
+				json.NewEncoder(w).Encode(map[string]any{"code": 0, "urlList": rows})
+				return
+			}
+
 			want := map[string]int{"1": 350, "2": 1920}[req.Type]
 			if want == 0 || req.ThumbType != "imgszexqu" || req.ThumbWidth != want || req.ThumbHeight != want || req.FileList[0].FileName == "" {
 				t.Error("unexpected preview request")
@@ -81,6 +88,14 @@ func TestThumbFirst(t *testing.T) {
 			w.Header().Set("Set-Cookie", "JSESSIONID=renewed; Path=/")
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "urlList": rows})
 		case "/preview/a1", "/preview/a2":
+			if r.Header.Get("Range") != "" {
+				var start, end int
+				fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &start, &end)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/1200000", start, end))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(make([]byte, end-start+1))
+				return
+			}
 			if r.Header.Get("CSRFToken") != "new%2Btoken" {
 				t.Error("missing updated CSRF token")
 			}
@@ -108,7 +123,8 @@ func TestThumbFirst(t *testing.T) {
 		}
 		return out
 	}
-	run("auth", "login", "--cookie", "session=ok", "--base-url", base, "--skip-gps")
+	run("auth", "login", "--cookie", "session=ok", "--base-url", base)
+	preparations = 0 // Count preview requests separately from the initial metadata scan.
 	type page struct {
 		Total int
 		Items []struct {

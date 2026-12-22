@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 )
 
 var oauthHost = regexp.MustCompile(`^oauth-login[0-9]*\.cloud\.huawei\.com$`)

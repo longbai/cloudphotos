@@ -76,7 +76,7 @@ internal/
 | 存储位置 | 核心记录 | 作用 |
 | --- | --- | --- |
 | 用户配置目录下的 catalog.sqlite | sources、scans、assets、albums、asset_albums、resources | 按来源隔离，记录扫描范围、分页进度、版本、组件、质量和元数据 |
-| DEST/.huaweiphotos/manifest.sqlite | runs、outputs、failures | 记录来源、项目、组件、内容版本、相对路径、大小、摘要、旁车版本和状态 |
+| DEST/.cloudphotos/manifest.sqlite | runs、outputs、failures | 记录来源、项目、组件、内容版本、相对路径、大小、摘要、旁车版本和状态 |
 
 云端主键采用来源、账号标识与经验证的媒体 ID。多相册关系单独存储。离线来源按来源标识加相对路径识别，ZIP 增加归档标识和同名条目序号。内容摘要用于判断字节相同，保留独立项目。离线改名可能产生新项目。目录层级不能自动还原云相册。
 

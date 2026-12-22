@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/longbai/cloudphotos/apple/photos"
 	"github.com/longbai/cloudphotos/internal/clioutput"
+	"github.com/longbai/cloudphotos/internal/cloud"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/storage"
 )
 
@@ -116,21 +119,18 @@ func cachedPreview(db string, a photos.Asset, large, localOnly bool, fetch previ
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return "", false, err
 	}
-	tmp, err := os.CreateTemp(dir, ".preview-*")
-	if err != nil {
-		return "", false, err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	closeErr := tmp.Close()
-	if err != nil {
-		return "", false, err
-	}
-	if closeErr != nil {
-		return "", false, closeErr
-	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
+	if err := cloud.SavePreview(dir, path, data); err != nil {
 		return "", false, err
 	}
 	return path, false, nil
+}
+
+func photoKitPreview(client cloud.Client) previewFunc {
+	return func(id string, large bool) ([]byte, error) {
+		items, err := client.Previews(context.Background(), []model.Resource{{Locator: id}}, large)
+		if err != nil {
+			return nil, err
+		}
+		return items[0].Data, items[0].Err
+	}
 }

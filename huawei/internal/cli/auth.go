@@ -8,11 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/catalog"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/longbai/cloudphotos/internal/gallery/catalog"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
+	"github.com/longbai/cloudphotos/internal/qr"
 	"github.com/longbai/cloudphotos/internal/storage"
 	"github.com/spf13/cobra"
 )
@@ -34,11 +35,11 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 		Short: "Reuse the verified session or sign in to Huawei Cloud",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmtMode, err := a.format(false)
+			fmtMode, err := a.OutputFormat(false)
 			if err != nil {
 				return err
 			}
-			cfgDir, err := a.configDir()
+			cfgDir, err := a.ConfigPath()
 			if err != nil {
 				return err
 			}
@@ -112,7 +113,7 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 							return err
 						}
 						fmt.Fprintln(a.Err, "Open QR image:", pngPath)
-					} else if err := auth.RenderQR(a.Err, qs.QRContent); err != nil {
+					} else if err := qr.RenderQR(a.Err, qs.QRContent); err != nil {
 						return err
 					}
 					fmt.Fprintln(a.Err, "Waiting for scan (auto-refreshes on expiry, Ctrl+C to cancel)...")
@@ -206,7 +207,7 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 				fmt.Fprintf(a.Err, "Indexed %d items (%d added).\n", res.Assets, res.Added)
 				report := map[string]any{"assets": res.Assets, "scan_id": res.ScanID, "added": res.Added}
 				if !skipGPS {
-					gps, err := a.fillGPS(cmd, c, cloud)
+					gps, err := a.FillGPS(cmd, c, cloud)
 					if err != nil {
 						return err
 					}
@@ -215,7 +216,7 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 				summary = report
 			}
 			if fmtMode == "json" {
-				return a.writeJSON(map[string]any{
+				return a.WriteJSON(map[string]any{
 					"schema_version": model.SchemaVersion,
 					"profile":        a.Profile,
 					"logged_in":      true,
@@ -229,7 +230,7 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 			return nil
 		},
 	}
-	gpsFlags(cmd)
+	a.GPSFlags(cmd)
 	f := cmd.Flags()
 	f.BoolVar(&skipScan, "skip-scan", false, "Save the login without synchronizing the library")
 	f.BoolVar(&skipGPS, "skip-gps", false, "Index cloud metadata without probing original file ranges")
@@ -252,11 +253,11 @@ func (a *App) cmdAuthStatus() *cobra.Command {
 		Short: "Show masked login status for the current profile",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmtMode, err := a.format(false)
+			fmtMode, err := a.OutputFormat(false)
 			if err != nil {
 				return err
 			}
-			cfgDir, err := a.configDir()
+			cfgDir, err := a.ConfigPath()
 			if err != nil {
 				return err
 			}
@@ -272,7 +273,7 @@ func (a *App) cmdAuthStatus() *cobra.Command {
 				}
 			}
 			if fmtMode == "json" {
-				return a.writeJSON(map[string]any{
+				return a.WriteJSON(map[string]any{
 					"schema_version": model.SchemaVersion,
 					"profile":        a.Profile,
 					"logged_in":      true,
@@ -295,11 +296,11 @@ func (a *App) cmdAuthLogout() *cobra.Command {
 		Short: "Remove stored cloud credentials while preserving local catalog and backups",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmtMode, err := a.format(false)
+			fmtMode, err := a.OutputFormat(false)
 			if err != nil {
 				return err
 			}
-			cfgDir, err := a.configDir()
+			cfgDir, err := a.ConfigPath()
 			if err != nil {
 				return err
 			}
@@ -307,7 +308,7 @@ func (a *App) cmdAuthLogout() *cobra.Command {
 				return err
 			}
 			if fmtMode == "json" {
-				return a.writeJSON(map[string]any{
+				return a.WriteJSON(map[string]any{
 					"schema_version": model.SchemaVersion,
 					"profile":        a.Profile,
 					"logged_in":      false,

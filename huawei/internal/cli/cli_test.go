@@ -9,15 +9,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/cli"
-	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	gallery "github.com/longbai/cloudphotos/internal/gallery/cli"
+	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
 
 func runCLI(t *testing.T, cfgDir string, args ...string) (string, string, int, error) {
 	t.Helper()
+	if cfgDir != "" {
+		t.Setenv("HOME", cfgDir)
+		t.Setenv("USERPROFILE", cfgDir)
+	}
 	var out, errBuf bytes.Buffer
-	app := &cli.App{Out: &out, Err: &errBuf}
+	app := &cli.App{App: gallery.App{Out: &out, Err: &errBuf}}
 	cmd := cli.NewRoot(app)
 	full := append([]string{"--config-dir", cfgDir}, args...)
 	cmd.SetArgs(full)

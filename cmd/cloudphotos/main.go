@@ -12,6 +12,8 @@ import (
 
 	apple "github.com/longbai/cloudphotos/apple/cli"
 	"github.com/longbai/cloudphotos/huawei"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/longbai/cloudphotos/oppo"
 	"github.com/spf13/cobra"
 )
 
@@ -23,6 +25,18 @@ func command(out, log io.Writer) *cobra.Command {
 	}
 	root.SetOut(out)
 	root.SetErr(log)
+	providers := map[string]commandFactory{"apple": appleCommand, "huawei": huawei.Command, "oppo": oppo.Command}
+	for _, name := range []string{"apple", "huawei", "oppo"} {
+		root.AddCommand(providers[name](out, log))
+	}
+	root.AddCommand(parallelQuery(out, log, providers), &cobra.Command{Use: "version", Short: "Print the cloudphotos version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		_, err := fmt.Fprintln(out, "cloudphotos", root.Version)
+		return err
+	}})
+	return root
+}
+
+func appleCommand(out, log io.Writer) *cobra.Command {
 	a := &cobra.Command{
 		Use: "apple [command] [flags]", Short: "Read Apple Photos and download iCloud resources",
 		DisableFlagParsing: true,
@@ -35,11 +49,7 @@ func command(out, log io.Writer) *cobra.Command {
 		},
 	}
 	a.SetHelpFunc(func(cmd *cobra.Command, args []string) { _ = apple.Run([]string{"--help"}, out, log) })
-	root.AddCommand(a, huawei.Command(out, log), huawei.OPPOCommand(out, log), &cobra.Command{Use: "version", Short: "Print the cloudphotos version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		_, err := fmt.Fprintln(out, "cloudphotos", root.Version)
-		return err
-	}})
-	return root
+	return a
 }
 
 func run(ctx context.Context, args []string, out, log io.Writer) int {
@@ -49,7 +59,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	code, silent := huawei.ExitStatus(err)
+	code, silent := apperr.Code(err), apperr.IsSilent(err)
 	if !silent {
 		fmt.Fprintln(log, "cloudphotos:", err)
 	}
@@ -61,7 +71,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) int {
 
 func main() {
 	ctx := context.Background()
-	if len(os.Args) > 1 && (os.Args[1] == "huawei" || os.Args[1] == "oppo") {
+	if len(os.Args) > 1 && (os.Args[1] == "huawei" || os.Args[1] == "oppo" || os.Args[1] == "query") {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()

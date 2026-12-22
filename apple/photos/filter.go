@@ -8,6 +8,7 @@ import (
 type Filter struct {
 	Advanced
 	Search                                    bool
+	Address                                   string
 	Label, Place                              []string
 	Edited, Live, HasLocation                 bool
 	MinSize, MaxSize                          int64
@@ -27,7 +28,7 @@ func (o Filter) matches(a Asset) bool {
 		strings.Contains(strings.ToLower(a.Description), strings.ToLower(o.Description)) && day >= o.From && (o.To == "" || day <= o.To) &&
 		has([]string{a.UUID}, o.UUID) &&
 		strings.Contains(strings.ToLower(a.Filename), strings.ToLower(o.Filename)) &&
-		has(a.Labels, o.Label) && hasPlace(a.Places, o.Place) && has(a.Albums, o.Album) && has(a.Keywords, o.Keyword) && has(a.Persons, o.Person)
+		(o.Address == "" || has(a.Places, []string{o.Address})) && has(a.Labels, o.Label) && hasPlace(a.Places, o.Place) && has(a.Albums, o.Album) && has(a.Keywords, o.Keyword) && has(a.Persons, o.Person)
 }
 
 func has(labels []string, wants []string) bool {
