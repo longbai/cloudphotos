@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+
+	"github.com/longbai/cloudphotos/huawei/internal/model"
 )
 
 // HEIF metadata items need not lie near either end of mdat. Follow the
@@ -142,6 +144,9 @@ type rangeReader func(start, length int64) ([]byte, error)
 // HEIF Exif starts with a big-endian offset relative to the end of that
 // four-byte field. TIFF offsets are relative to the indicated TIFF header.
 func readHEIFMeta(head []byte, size int64, fetch rangeReader) (string, string, *float64, *float64, error) {
+	return readHEIFInfo(head, size, fetch, nil)
+}
+func readHEIFInfo(head []byte, size int64, fetch rangeReader, info *model.EXIF) (string, string, *float64, *float64, error) {
 	spans, err := heifExif(head, size)
 	if err != nil {
 		return "", "", nil, nil, err
@@ -175,12 +180,12 @@ func readHEIFMeta(head []byte, size int64, fetch rangeReader) (string, string, *
 		if start+8 <= int64(len(data)) {
 			tiff := data[start:]
 			if bytes.HasPrefix(tiff, []byte("II*\x00")) || bytes.HasPrefix(tiff, []byte("MM\x00*")) {
-				local, off, lat, lon := parseTIFF(tiff)
+				local, off, lat, lon := parseTIFFInfo(tiff, info)
 				return local, off, lat, lon, nil
 			}
 		}
 	}
 	// Some camera encoders store a bare TIFF or a JPEG-style Exif prefix.
-	lat, lon := imageGPS(data)
+	lat, lon := imageInfo(data, info)
 	return "", "", lat, lon, nil
 }

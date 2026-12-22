@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -15,7 +16,11 @@ import (
 	"github.com/longbai/cloudphotos/huawei/internal/source"
 )
 
-type position struct{ lat, lon *float64 }
+type position struct {
+	lat, lon    *float64
+	exif        *model.EXIF
+	checkedEXIF bool
+}
 
 func gpsKey(a *model.Asset) string {
 	r := a.Primary()
@@ -39,7 +44,7 @@ func gpsKey(a *model.Asset) string {
 }
 
 func (c *Catalog) positions() (map[string]position, error) {
-	rows, err := c.DB.Query("SELECT key,latitude,longitude FROM gps_cache")
+	rows, err := c.DB.Query("SELECT key,latitude,longitude,data FROM gps_cache LEFT JOIN photo_exif USING(key)")
 	if err != nil {
 		return nil, err
 	}
@@ -48,15 +53,23 @@ func (c *Catalog) positions() (map[string]position, error) {
 	for rows.Next() {
 		var key string
 		var x, y sql.NullFloat64
-		if err := rows.Scan(&key, &x, &y); err != nil {
+		var data sql.NullString
+		if err := rows.Scan(&key, &x, &y, &data); err != nil {
 			return nil, err
 		}
-		cache[key] = position{ptrFloat(x), ptrFloat(y)}
+		p := position{lat: ptrFloat(x), lon: ptrFloat(y), checkedEXIF: data.Valid}
+		if data.Valid {
+			if err := json.Unmarshal([]byte(data.String), &p.exif); err != nil {
+				return nil, err
+			}
+		}
+		cache[key] = p
 	}
 	return cache, rows.Err()
 }
 
 func applyGPS(a *model.Asset, p position) {
+	a.EXIF = p.exif
 	if !source.ValidGPS(a.Latitude, a.Longitude) {
 		a.Latitude, a.Longitude = p.lat, p.lon
 	}
@@ -90,6 +103,16 @@ func (c *Catalog) saveGPS(scan int64, a *model.Asset, key string, book *gps2city
 		a.AddressZH, a.AddressEN = p.ZH, p.EN
 	}
 	if key != "" {
+		if a.Type == model.TypePhoto {
+			// JSON null distinguishes a checked image without tags from a legacy GPS-only entry.
+			data, err := json.Marshal(a.EXIF)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Exec("INSERT OR REPLACE INTO photo_exif(key,data) VALUES(?,?)", key, string(data)); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec("INSERT OR REPLACE INTO gps_cache(key,latitude,longitude) VALUES(?,?,?)", key, nullFloat(a.Latitude), nullFloat(a.Longitude)); err != nil {
 			return err
 		}
@@ -109,7 +132,7 @@ const gpsBatchSize = 48
 func (c *Catalog) FillGPS(ctx context.Context, src *source.CloudClient, workers int, progress func(int, int)) (GPSResult, error) {
 	return c.FillGPSWithBook(ctx, src, workers, progress, nil, "", "", false)
 }
-func (c *Catalog) FillGPSWithBook(ctx context.Context, src *source.CloudClient, workers int, progress func(int, int), book *gps2city.Book, from, before string, onlyMovies bool) (GPSResult, error) {
+func (c *Catalog) FillGPSWithBook(ctx context.Context, src source.MetadataSource, workers int, progress func(int, int), book *gps2city.Book, from, before string, onlyMovies bool) (GPSResult, error) {
 	var res GPSResult
 	snap, err := c.loadBase("")
 	if err != nil {
@@ -152,12 +175,13 @@ func (c *Catalog) FillGPSWithBook(ctx context.Context, src *source.CloudClient, 
 		}
 		key := gpsKey(a)
 		p, hit := cache[key]
-		if hit || source.ValidGPS(a.Latitude, a.Longitude) {
+		if p.checkedEXIF || (a.Type != model.TypePhoto && (hit || source.ValidGPS(a.Latitude, a.Longitude))) {
 			if err := save(a, p, hit); err != nil {
 				return res, err
 			}
 			if key != "" {
-				cache[key] = position{a.Latitude, a.Longitude}
+				p.lat, p.lon = a.Latitude, a.Longitude
+				cache[key] = p
 			}
 			continue
 		}
@@ -206,7 +230,7 @@ func (c *Catalog) FillGPSWithBook(ctx context.Context, src *source.CloudClient, 
 			consecutive = 0
 			res.Checked++
 			for _, a := range batch[i] {
-				if err := save(a, position{x.Lat, x.Lon}, false); err != nil {
+				if err := save(a, position{lat: x.Lat, lon: x.Lon, exif: x.EXIF, checkedEXIF: true}, false); err != nil {
 					return res, err
 				}
 			}

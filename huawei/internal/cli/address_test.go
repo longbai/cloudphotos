@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,8 +14,7 @@ import (
 func TestSharedAddressIndex(t *testing.T) {
 	cfg, src := t.TempDir(), t.TempDir()
 	file := filepath.Join(cfg, "places.csv")
-	db := filepath.Join(t.TempDir(), "global.sqlite")
-	t.Setenv("HUAWEIPHOTOS_ADDRESS_DB", db)
+	db := filepath.Join(cfg, "addresses.sqlite")
 	t.Setenv("HUAWEIPHOTOS_ADDRESS_FILE", "")
 	header := "country,name_zh,name_en,lat,lon,aliases,radius_m\n"
 	writeFile(t, file, []byte(header+"TH,曼谷,Bangkok,13.754,100.501,Krung Thep|City,25000\nMY,吉隆坡,Kuala Lumpur,3.141,101.687,KL|City,25000\n"))
@@ -66,5 +67,44 @@ func TestSharedAddressIndex(t *testing.T) {
 	details := run("query", "--address", "马来西亚", "--details", "--json")
 	if !strings.Contains(details, `"address_en": "Kuala Lumpur"`) || !strings.Contains(details, `"address_zh": "吉隆坡"`) {
 		t.Fatal(details)
+	}
+}
+
+func TestAutomaticAddressDatabase(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, key := range []string{"GPS2CITY_DB", "HUAWEIPHOTOS_ADDRESS_DB", "HUAWEIPHOTOS_ADDRESS_FILE"} {
+		t.Setenv(key, "")
+	}
+	root := filepath.Join(home, ".cloudphotos")
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	w, err := z.Create("cities15000.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Write([]byte("1\tHefei\tHefei\t合肥\t31.82\t117.23\tP\tPPLA\tCN" + strings.Repeat("\t", 10) + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "huawei", "cache", "cities15000.zip"), buf.Bytes())
+	lookup := func() {
+		t.Helper()
+		out, stderr, code, err := runCLI(t, "", "address", "lookup", "合肥")
+		if code != 0 || !strings.Contains(out, "Hefei") {
+			t.Fatal(out, stderr, err)
+		}
+	}
+	lookup()
+	db := filepath.Join(root, "addresses.sqlite")
+	if err := os.Rename(db, filepath.Join(root, "huawei", "addresses.sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	lookup()
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Fatal("duplicated existing database", err)
 	}
 }

@@ -31,6 +31,12 @@ type Source interface {
 	Close() error
 }
 
+// Gallery is the cloud read contract used by scan, thumb and export.
+type Gallery interface {
+	Source
+	Previews(context.Context, []model.Resource, bool) ([]Preview, error)
+}
+
 // ErrNotFound is returned when a resource or asset no longer exists in the source.
 var ErrNotFound = errors.New("not found in source")
 

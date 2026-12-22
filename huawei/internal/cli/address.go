@@ -9,15 +9,20 @@ import (
 	"github.com/longbai/cloudphotos/gps2city"
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/catalog"
+	"github.com/longbai/cloudphotos/internal/storage"
 	"github.com/spf13/cobra"
 )
 
 func (a *App) addressPath() (string, error) {
-	if a.AddressDB != "" {
-		return filepath.Abs(a.AddressDB)
-	}
-	if a.ConfigDir == "" && os.Getenv("GPS2CITY_DB") != "" {
-		return gps2city.DefaultPath()
+	if a.ConfigDir == "" {
+		// Honor previously configured databases without requiring a CLI flag.
+		if path := os.Getenv("HUAWEIPHOTOS_ADDRESS_DB"); path != "" && a.Provider != storage.OPPO {
+			return filepath.Abs(path)
+		}
+		if os.Getenv("GPS2CITY_DB") != "" {
+			return gps2city.DefaultPath()
+		}
+		return storage.AddressDB()
 	}
 	dir, err := a.configDir()
 	if err != nil {
@@ -34,15 +39,12 @@ func (a *App) initAddresses(cmd *cobra.Command, db string) (int, error) {
 	return gps2city.InitializeWithCache(cmd.Context(), db, a.AddressFile, filepath.Join(root, "cache"))
 }
 
-func (a *App) openBook(cmd *cobra.Command, init bool) (*gps2city.Book, error) {
+func (a *App) openBook(cmd *cobra.Command) (*gps2city.Book, error) {
 	path, err := a.addressPath()
 	if err != nil {
 		return nil, err
 	}
 	if _, err = os.Stat(path); os.IsNotExist(err) {
-		if !init {
-			return nil, apperr.Usagef("no address database at %s; run 'cloudphotos huawei address init'", path)
-		}
 		fmt.Fprintln(a.Err, "Initializing shared address database...", path)
 		if _, err = a.initAddresses(cmd, path); err != nil {
 			return nil, err
@@ -52,7 +54,7 @@ func (a *App) openBook(cmd *cobra.Command, init bool) (*gps2city.Book, error) {
 }
 
 func (a *App) lookup(cmd *cobra.Command, name string) ([]gps2city.Place, error) {
-	book, err := a.openBook(cmd, false)
+	book, err := a.openBook(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +98,7 @@ func (a *App) cmdAddress() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			book, err := a.openBook(cmd, false)
+			book, err := a.openBook(cmd)
 			if err != nil {
 				return err
 			}
@@ -151,7 +153,7 @@ func (a *App) cmdAddress() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			book, err := a.openBook(cmd, false)
+			book, err := a.openBook(cmd)
 			if err != nil {
 				return err
 			}

@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
-	"github.com/longbai/cloudphotos/huawei/internal/auth"
+
 	"github.com/longbai/cloudphotos/huawei/internal/catalog"
 	"github.com/longbai/cloudphotos/huawei/internal/filters"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
-	"github.com/longbai/cloudphotos/huawei/internal/source"
+
 	"github.com/longbai/cloudphotos/internal/clioutput"
 	"github.com/spf13/cobra"
 )
@@ -110,7 +110,7 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 	var pending []int
 	for i, asset := range assets {
 		item := &items[i]
-		*item = thumbItem{ID: asset.ID, Name: asset.Name, Taken: asset.TakenLocal, Type: asset.Type, Source: "huawei"}
+		*item = thumbItem{ID: asset.ID, Name: asset.Name, Taken: asset.TakenLocal, Type: asset.Type, Source: string(a.Provider)}
 		r := asset.Primary()
 		if r == nil || asset.Missing {
 			item.Error = "no current resource"
@@ -143,20 +143,11 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 	if len(pending) == 0 {
 		return items, nil
 	}
-	cfg, err := a.configDir()
+	cloud, _, cleanup, err := a.openGallery(ctx, b, false)
 	if err != nil {
 		return nil, err
 	}
-	sess, err := auth.Load(cfg, a.Profile)
-	if err != nil {
-		return nil, err
-	}
-	if len(b.Paths) == 0 || b.Paths[0] != auth.AccountHash(sess.AccountID) {
-		return nil, apperr.Usagef("cloud account differs from profile")
-	}
-	cloud := source.NewCloud(*sess, a.HTTPClient)
-	defer cloud.Close()
-	defer a.persistSession(cfg, *sess, cloud)
+	defer cleanup()
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}

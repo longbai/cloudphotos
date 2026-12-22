@@ -33,6 +33,8 @@ const (
 
 // Asset is one logical library item (photo, video, live photo...).
 type Asset struct {
+	EXIF        *EXIF
+	EXIFPending bool
 	ID          string
 	Name        string // original file name of the primary resource
 	Type        string
@@ -189,3 +191,17 @@ func RoleOrder(role string) int {
 
 // Bool returns a pointer to b.
 func Bool(b bool) *bool { return &b }
+
+// EXIF contains capture metadata from the original image.
+type EXIF struct {
+	Make               string  `json:"Make,omitempty"`
+	Model              string  `json:"Model,omitempty"`
+	LensMake           string  `json:"LensMake,omitempty"`
+	LensModel          string  `json:"LensModel,omitempty"`
+	ISO                uint16  `json:"ISO,omitempty"`
+	FocalLength        float64 `json:"FocalLength,omitempty"`
+	FNumber            float64 `json:"FNumber,omitempty"`
+	ExposureTime       float64 `json:"ExposureTime,omitempty"`
+	DateTimeOriginal   string  `json:"DateTimeOriginal,omitempty"`
+	OffsetTimeOriginal string  `json:"OffsetTimeOriginal,omitempty"`
+}

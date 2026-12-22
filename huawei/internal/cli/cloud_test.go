@@ -204,8 +204,8 @@ func TestCloudPrivateAPIEndToEndAndOSXPhotosParity(t *testing.T) {
 	if _, _, code, err := runCLIWithHTTP(t, cfg, client, "scan"); code != 0 {
 		t.Fatalf("cloud scan failed (code %d): %v", code, err)
 	}
-	if dlCalls.Load() != 2 {
-		t.Fatalf("want one probe with one 429 retry and no repeated reads, got %d calls", dlCalls.Load())
+	if dlCalls.Load() != 3 {
+		t.Fatalf("want two photo probes with one 429 retry and no repeated reads, got %d calls", dlCalls.Load())
 	}
 
 	// 4. osxphotos facet commands & location/place/person queries

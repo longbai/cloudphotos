@@ -16,6 +16,7 @@ func TestProviderLayout(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("GPS2CITY_DB", "")
+	t.Setenv("HUAWEIPHOTOS_ADDRESS_DB", "")
 	app := App{}
 	dir, err := app.configDir()
 	if err != nil || dir != filepath.Join(home, ".cloudphotos", "huawei") {
@@ -25,7 +26,7 @@ func TestProviderLayout(t *testing.T) {
 	if err != nil || other != filepath.Join(home, ".cloudphotos", "baidu") {
 		t.Fatal(other, err)
 	}
-	if db, err := app.addressPath(); err != nil || db != filepath.Join(dir, "addresses.sqlite") {
+	if db, err := app.addressPath(); err != nil || db != filepath.Join(home, ".cloudphotos", "addresses.sqlite") {
 		t.Fatal(db, err)
 	}
 	for _, profile := range []string{"default", "second"} {

@@ -1,7 +1,8 @@
-// Package cli implements the huawei Cobra command tree.
+// Package cli implements the indexed gallery Cobra command tree.
 package cli
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -15,21 +16,25 @@ import (
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/catalog"
 	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/huawei/internal/source"
 	"github.com/longbai/cloudphotos/internal/storage"
 	"github.com/spf13/cobra"
 )
 
 // App holds global CLI options and I/O streams (injectable for tests).
 type App struct {
-	AddressDB, AddressFile string
-	addressFilter          string
-	Profile                string
-	ConfigDir              string
-	Format                 string
-	JSONFlag               bool
-	Out                    io.Writer
-	Err                    io.Writer
-	HTTPClient             *http.Client
+	Provider      storage.Provider
+	browserLogin  bool
+	openOPPO      func(context.Context, string, bool) (source.OPPOWeb, error)
+	AddressFile   string
+	addressFilter string
+	Profile       string
+	ConfigDir     string
+	Format        string
+	JSONFlag      bool
+	Out           io.Writer
+	Err           io.Writer
+	HTTPClient    *http.Client
 }
 
 // NewRoot builds the root command wired to app.
@@ -40,22 +45,33 @@ func NewRoot(app *App) *cobra.Command {
 	if app.Err == nil {
 		app.Err = os.Stderr
 	}
+	if app.Provider == "" {
+		app.Provider = storage.Huawei
+	}
 	cmd := &cobra.Command{
-		Use:           "huawei",
+		Use:           string(app.Provider),
 		Short:         "Search, organize, compare and back up Huawei Photos libraries",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	if app.Provider == storage.OPPO {
+		cmd.Short = "Read OPPO Cloud photos and videos"
+		cmd.AddCommand(app.cmdOPPOAuth())
+	} else {
+		cmd.AddCommand(app.cmdAuth())
+	}
 	pf := cmd.PersistentFlags()
-	pf.StringVar(&app.AddressDB, "address-db", os.Getenv("HUAWEIPHOTOS_ADDRESS_DB"), "Shared SQLite gazetteer path")
-	pf.StringVar(&app.AddressFile, "address-file", os.Getenv("HUAWEIPHOTOS_ADDRESS_FILE"), "Local GeoNames ZIP or CSV for first initialization")
+	file := ""
+	if app.Provider == storage.Huawei {
+		file = os.Getenv("HUAWEIPHOTOS_ADDRESS_FILE")
+	}
+	pf.StringVar(&app.AddressFile, "address-file", file, "Local GeoNames ZIP or CSV for first initialization")
 	pf.StringVar(&app.Profile, "profile", "default", "Profile name")
 	pf.StringVar(&app.ConfigDir, "config-dir", "", "Override configuration directory")
 	pf.StringVar(&app.Format, "format", "text", "Output format: text, json, jsonl, csv")
 	pf.BoolVar(&app.JSONFlag, "json", false, "Shorthand for --format json")
 
 	cmd.AddCommand(
-		app.cmdAuth(),
 		app.cmdAddress(),
 		app.cmdList(),
 		app.cmdScan(),
@@ -75,11 +91,14 @@ func NewRoot(app *App) *cobra.Command {
 		app.cmdCompare(),
 		app.cmdBackup("exportdb"),
 		app.cmdBackup("orphans"),
-		app.cmdEdit("edit", "Edit metadata and albums"),
-		app.cmdEdit("timewarp", "Adjust capture timestamps"),
-		app.cmdEdit("add-locations", "Estimate missing GPS from nearby capture times"),
-		app.cmdEdit("sync", "Copy metadata from unique SHA-256 matches in another profile"),
 	)
+	if app.Provider == storage.Huawei {
+		cmd.AddCommand(app.cmdEdit("edit", "Edit metadata and albums"),
+			app.cmdEdit("timewarp", "Adjust capture timestamps"),
+			app.cmdEdit("add-locations", "Estimate missing GPS from nearby capture times"),
+			app.cmdEdit("sync", "Copy metadata from unique SHA-256 matches in another profile"),
+		)
+	}
 	return cmd
 }
 
@@ -87,7 +106,10 @@ func (a *App) configDir() (string, error) {
 	if a.ConfigDir != "" {
 		return filepath.Abs(a.ConfigDir)
 	}
-	return storage.Huawei.Dir()
+	if a.Provider == "" {
+		return storage.Huawei.Dir()
+	}
+	return a.Provider.Dir()
 }
 
 func (a *App) format(listAllowed bool) (string, error) {
@@ -120,7 +142,7 @@ func (a *App) openCatalog(create bool) (*catalog.Catalog, error) {
 	}
 	c, err := catalog.Open(dir, a.Profile, create)
 	if errors.Is(err, catalog.ErrNoProfile) {
-		return nil, apperr.New(apperr.Runtime, "profile %q has not been scanned yet; run 'cloudphotos huawei scan' first", a.Profile)
+		return nil, apperr.New(apperr.Runtime, "profile %q has not been scanned yet; run 'cloudphotos %s scan' first", a.Profile, a.Provider)
 	}
 	return c, err
 }
@@ -142,7 +164,7 @@ func (a *App) loadSnapshot() (*catalog.Catalog, *catalog.Binding, *catalog.Snaps
 	}
 	if snap == nil {
 		c.Close()
-		return nil, nil, nil, apperr.New(apperr.Runtime, "profile %q has no completed scan snapshot yet; run 'cloudphotos huawei scan' first", a.Profile)
+		return nil, nil, nil, apperr.New(apperr.Runtime, "profile %q has no completed scan snapshot yet; run 'cloudphotos %s scan' first", a.Profile, a.Provider)
 	}
 	return c, b, snap, nil
 }

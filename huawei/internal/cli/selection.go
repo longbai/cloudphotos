@@ -15,7 +15,7 @@ import (
 func (a *App) selectionFlags(cmd *cobra.Command, o *filters.Options) {
 	var ids, files, skipFiles []string
 	f := cmd.Flags()
-	f.StringArrayVar(&ids, "uuid", nil, "Match a Huawei asset ID (repeatable)")
+	f.StringArrayVar(&ids, "uuid", nil, "Match an asset ID (repeatable)")
 	f.StringArrayVar(&files, "uuid-from-file", nil, "Read one ID per line, or - for stdin")
 	f.StringArrayVar(&o.SkipIDs, "skip-uuid", nil, "Exclude an asset ID (repeatable)")
 	f.StringArrayVar(&skipFiles, "skip-uuid-from-file", nil, "Exclude IDs read from a file or -")

@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/longbai/cloudphotos/huawei/internal/apperr"
-	"github.com/longbai/cloudphotos/huawei/internal/auth"
 	"github.com/longbai/cloudphotos/huawei/internal/catalog"
 	"github.com/longbai/cloudphotos/huawei/internal/exporter"
 	"github.com/longbai/cloudphotos/huawei/internal/filters"
@@ -197,8 +196,8 @@ func (a *App) cmdScan() *cobra.Command {
 	cmd.Flags().StringVar(&before, "before", "", "Resume GPS before this date exclusive (YYYY-MM-DD)")
 	cmd.Flags().Bool("only-movies", false, "Limit --gps-only to videos")
 
-	cmd.Flags().BoolVar(&gpsOnly, "gps-only", false, "Resume GPS indexing from the current cloud snapshot")
-	cmd.Flags().BoolVar(&skipGPS, "skip-gps", false, "Skip reading original file ranges for GPS")
+	cmd.Flags().BoolVar(&gpsOnly, "gps-only", false, "Resume EXIF and GPS indexing from the current cloud snapshot")
+	cmd.Flags().BoolVar(&skipGPS, "skip-gps", false, "Skip reading original file ranges for EXIF and GPS")
 	cmd.MarkFlagsMutuallyExclusive("gps-only", "skip-gps")
 	cmd.Flags().StringArrayVar(&sources, "source", nil, "Directory or ZIP archive to index (repeatable)")
 	cmd.Flags().BoolVar(&digest, "digest", false, "Compute SHA-256 digests during scan (for --duplicate)")
@@ -241,35 +240,30 @@ func (a *App) runScan(cmd *cobra.Command, sources []string, digest, gpsOnly, ski
 			return err
 		}
 	} else if b != nil && b.Kind == catalog.KindOffline {
+		if cmd.Name() == "login" {
+			return apperr.Usagef("offline profile; use a separate --profile for cloud login")
+		}
 		src, err = source.OpenAll(b.Paths)
 		if err != nil {
 			return err
 		}
 	} else {
 		// Cloud source (unbound profile or bound to cloud)
-		cfgDir, err := a.configDir()
+		client, key, cleanup, err := a.openGallery(cmd.Context(), b, cmd.Name() == "login")
 		if err != nil {
 			return err
 		}
-		sess, err := auth.Load(cfgDir, a.Profile)
+		defer cleanup()
+		b, err = c.Bind(catalog.KindCloud, []string{key})
 		if err != nil {
 			return err
 		}
-		acctHash := auth.AccountHash(sess.AccountID)
-		if b != nil && len(b.Paths) > 0 && b.Paths[0] != acctHash {
-			return apperr.Usagef("profile %q is bound to a different Huawei Cloud account; use another --profile", a.Profile)
-		}
-		b, err = c.Bind(catalog.KindCloud, []string{acctHash})
-		if err != nil {
-			return err
-		}
-		client := source.NewCloud(*sess, a.HTTPClient)
-		defer a.persistSession(cfgDir, *sess, client)
 		src = client
 	}
-	defer src.Close()
-
-	cloud, isCloud := src.(*source.CloudClient)
+	if b.Kind == catalog.KindOffline {
+		defer src.Close()
+	}
+	cloud, isCloud := src.(source.MetadataSource)
 	if gpsOnly {
 		if !isCloud {
 			return apperr.Usagef("--gps-only requires a cloud profile")
@@ -294,13 +288,13 @@ func (a *App) runScan(cmd *cobra.Command, sources []string, digest, gpsOnly, ski
 	if err != nil {
 		return err
 	}
-	if !isCloud {
+	if !isCloud || skipGPS {
 		path, err := a.addressPath()
 		if err != nil {
 			return err
 		}
-		if _, err = os.Stat(path); err == nil || a.AddressFile != "" || a.AddressDB != "" {
-			book, err := a.openBook(cmd, a.AddressFile != "")
+		if _, err = os.Stat(path); err == nil || a.AddressFile != "" {
+			book, err := a.openBook(cmd)
 			if err != nil {
 				return err
 			}
@@ -366,11 +360,11 @@ func gpsFlags(cmd *cobra.Command) {
 	}
 }
 
-func (a *App) fillGPS(cmd *cobra.Command, c *catalog.Catalog, cloud *source.CloudClient) (catalog.GPSResult, error) {
-	fmt.Fprintln(a.Err, "Indexing GPS from image EXIF and video metadata. Ctrl+C to pause, scan --gps-only to resume.")
+func (a *App) fillGPS(cmd *cobra.Command, c *catalog.Catalog, cloud source.MetadataSource) (catalog.GPSResult, error) {
+	fmt.Fprintln(a.Err, "Indexing image EXIF and video GPS. Ctrl+C to pause, scan --gps-only to resume.")
 	workers, _ := cmd.Flags().GetInt("gps-workers")
 	start := time.Now()
-	book, err := a.openBook(cmd, true)
+	book, err := a.openBook(cmd)
 	if err != nil {
 		return catalog.GPSResult{}, fmt.Errorf("initialize addresses: %w", err)
 	}
@@ -444,6 +438,7 @@ func (a *App) cmdInfo() *cobra.Command {
 			}
 
 			var photos, videos, missing, files, unknownSize, unknownTime, unknownQuality int
+			var cameras, lenses, exifPending int
 			var located, addressed, pending, favPhotos, favVideos int
 			var knownBytes int64
 			for i := range snap.Assets {
@@ -457,6 +452,17 @@ func (a *App) cmdInfo() *cobra.Command {
 						favVideos++
 					} else {
 						favPhotos++
+					}
+				}
+				if as.EXIFPending {
+					exifPending++
+				}
+				if as.EXIF != nil {
+					if as.EXIF.Model != "" || as.EXIF.Make != "" {
+						cameras++
+					}
+					if as.EXIF.LensModel != "" || as.EXIF.LensMake != "" {
+						lenses++
 					}
 				}
 				if as.GPSPending {
@@ -513,7 +519,8 @@ func (a *App) cmdInfo() *cobra.Command {
 					"favorite_photos": favPhotos,
 					"favorite_videos": favVideos,
 					"no_location":     photos + videos - located - pending,
-					"gps_pending":     pending, "located": located, "addressed": addressed,
+					"exif_pending":    exifPending, "with_camera": cameras, "with_lens": lenses,
+					"gps_pending": pending, "located": located, "addressed": addressed,
 					"missing":         missing,
 					"albums":          len(snap.Albums),
 					"files":           files,
@@ -533,6 +540,7 @@ func (a *App) cmdInfo() *cobra.Command {
 			fmt.Fprintf(tw, "Last scan:\t%s\n", snap.Scan.FinishedAt)
 			fmt.Fprintf(tw, "Assets:\t%d (%d photos, %d videos)\n", photos+videos, photos, videos)
 			fmt.Fprintf(tw, "Favorites:\t%d (%d photos, %d videos)\n", favPhotos+favVideos, favPhotos, favVideos)
+			fmt.Fprintf(tw, "EXIF:\t%d with camera, %d with lens, %d pending\n", cameras, lenses, exifPending)
 			fmt.Fprintf(tw, "GPS:\t%d located, %d with place names, %d pending\n", located, addressed, pending)
 			fmt.Fprintf(tw, "Albums:\t%d\n", len(snap.Albums))
 			fmt.Fprintf(tw, "Files:\t%d (%d bytes known)\n", files, knownBytes)
@@ -729,6 +737,7 @@ type queryRowJSON struct {
 	Persons       []string            `json:"persons,omitempty"`
 	Labels        []string            `json:"labels,omitempty"`
 	LocalEdit     bool                `json:"local_edit,omitempty"`
+	EXIF          *model.EXIF         `json:"exif,omitempty"`
 	InferredGPS   bool                `json:"inferred_gps,omitempty"`
 	HasLocation   *bool               `json:"has_location,omitempty"`
 	Missing       bool                `json:"missing,omitempty"`
@@ -847,6 +856,7 @@ func (a *App) cmdQuery() *cobra.Command {
 				}
 				if details {
 					_, r.LocalEdit = snap.Edits[as.ID]
+					r.EXIF = as.EXIF
 					r.InferredGPS = as.InferredGPS
 					r.Title, r.Description, r.Keywords, r.Persons, r.Labels = as.Title, as.Description, as.Keywords, as.Persons, as.Labels
 					r.Edited, r.Live, r.HasRaw, r.Screenshot = as.Edited, as.Live, as.HasRaw, as.Screenshot
@@ -1196,24 +1206,18 @@ func (a *App) cmdExport() *cobra.Command {
 						return err
 					}
 				case catalog.KindCloud:
-					cfgDir, err := a.configDir()
+					client, _, cleanup, err := a.openGallery(cmd.Context(), b, false)
 					if err != nil {
 						return err
 					}
-					sess, err := auth.Load(cfgDir, a.Profile)
-					if err != nil {
-						return err
-					}
-					if len(b.Paths) > 0 && b.Paths[0] != auth.AccountHash(sess.AccountID) {
-						return apperr.Usagef("profile %q is bound to a different Huawei Cloud account; use another --profile", a.Profile)
-					}
-					client := source.NewCloud(*sess, a.HTTPClient)
-					defer a.persistSession(cfgDir, *sess, client)
+					defer cleanup()
 					src = client
 				default:
 					return apperr.Usagef("unsupported source kind %q", b.Kind)
 				}
-				defer src.Close()
+				if b.Kind == catalog.KindOffline {
+					defer src.Close()
+				}
 			}
 
 			var reportW io.Writer

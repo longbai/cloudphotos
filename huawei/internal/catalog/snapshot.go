@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"sort"
+	"strings"
 
 	"github.com/longbai/cloudphotos/huawei/internal/model"
 )
@@ -72,7 +73,8 @@ func (c *Catalog) loadBase(address string) (*Snapshot, error) {
 		return nil, err
 	}
 	cloud := binding != nil && binding.Kind == KindCloud
-	if cloud {
+	huaweiCloud := cloud && len(binding.Paths) == 1 && !strings.HasPrefix(binding.Paths[0], "oppo-")
+	if huaweiCloud {
 		// Optional gallery fields vary by account and API version. Older snapshots
 		// advertised them unconditionally, including when no data was supplied.
 		snap.Caps = model.Capabilities{Albums: true, CaptureTime: true, Favorite: true, Digest: act.Caps.Digest, Range: act.Caps.Range, Quality: act.Caps.Quality}
@@ -115,7 +117,7 @@ func (c *Catalog) loadBase(address string) (*Snapshot, error) {
 			snap.Caps.Places = true
 		}
 		a.Missing = missing != 0
-		if cloud && !a.Missing {
+		if huaweiCloud && !a.Missing {
 			cap := &snap.Caps
 			cap.Edited = cap.Edited || a.Edited != nil
 			cap.Live = cap.Live || a.Live != nil
@@ -192,7 +194,9 @@ func (c *Catalog) loadBase(address string) (*Snapshot, error) {
 		sort.SliceStable(rs, func(a, b int) bool { return model.RoleOrder(rs[a].Role) < model.RoleOrder(rs[b].Role) })
 		a := &snap.Assets[i]
 		if cloud && !a.Missing && a.Primary() != nil {
-			_, checked := cached[gpsKey(a)]
+			p, checked := cached[gpsKey(a)]
+			a.EXIF = p.exif
+			a.EXIFPending = a.Type == model.TypePhoto && !p.checkedEXIF
 			a.GPSPending = !checked && (a.Latitude == nil || a.Longitude == nil)
 			if checked {
 				snap.Caps.Location = true

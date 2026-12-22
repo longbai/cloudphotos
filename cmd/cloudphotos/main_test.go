@@ -82,7 +82,7 @@ func TestProviders(t *testing.T) {
 }
 
 func TestDispatch(t *testing.T) {
-	for _, vendor := range []string{"apple", "huawei"} {
+	for _, vendor := range []string{"apple", "huawei", "oppo"} {
 		if help := execute(t, vendor, "--help"); !strings.Contains(help, "cloudphotos "+vendor) {
 			t.Fatal(help)
 		}
@@ -90,7 +90,7 @@ func TestDispatch(t *testing.T) {
 	if result := execute(t, "completion", "zsh"); !strings.Contains(result, "cloudphotos") {
 		t.Fatal(result)
 	}
-	for _, args := range [][]string{{"query"}, {"applephotos"}, {"invalid"}, {"huawei", "invalid"}, {"apple", "import"}, {"apple", "query", "--config-dir", "other"}, {"huawei", "query", "--library", "other"}} {
+	for _, args := range [][]string{{"query"}, {"applephotos"}, {"invalid"}, {"huawei", "invalid"}, {"apple", "import"}, {"oppo", "edit"}, {"oppo", "scan", "--gps-only", "--skip-gps"}, {"apple", "query", "--config-dir", "other"}, {"huawei", "query", "--library", "other"}} {
 		var out bytes.Buffer
 		if run(context.Background(), args, &out, &out) == 0 {
 			t.Errorf("accepted %v", args)

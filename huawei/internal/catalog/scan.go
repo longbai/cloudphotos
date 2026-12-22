@@ -40,7 +40,7 @@ func (c *Catalog) Scan(ctx context.Context, src source.Source, digest bool, prog
 	if err != nil {
 		return nil, err
 	}
-	cloud, isCloud := src.(*source.CloudClient)
+	_, isCloud := src.(source.MetadataSource)
 	var positions map[string]position
 	if isCloud {
 		positions, err = c.positions()
@@ -123,7 +123,7 @@ func (c *Catalog) Scan(ctx context.Context, src source.Source, digest bool, prog
 	if err != nil {
 		return fail(err)
 	}
-	if isCloud {
+	if cloud, ok := src.(*source.CloudClient); ok {
 		if v := cloud.ListedRevision(); v != "" {
 			if err := c.setMeta("cloud_revision", fmt.Sprintf("%d:%s", id, v)); err != nil {
 				return nil, err

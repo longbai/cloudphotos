@@ -3,8 +3,10 @@ package cli_test
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/longbai/cloudphotos/huawei/internal/cli"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -12,7 +14,8 @@ func TestLoginIncrementalGPS(t *testing.T) {
 	cfg := t.TempDir()
 	const base = "https://cloud.huawei.test"
 	generation, lists := 1, 0
-	data := map[string][]byte{"p1": []byte("no EXIF"), "p2": []byte("cloud GPS"), "v": append(make([]byte, 300000), []byte("©xyz+30.2590+120.1390/")...)}
+	data := map[string][]byte{"p1": []byte("no EXIF"), "p2": cli.CameraFixture(), "v": append(make([]byte, 300000), []byte("©xyz+30.2590+120.1390/")...)}
+	var mu sync.Mutex
 	probes := map[string]int{}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		send := func(v any) { json.NewEncoder(w).Encode(v) }
@@ -55,7 +58,9 @@ func TestLoginIncrementalGPS(t *testing.T) {
 			send(map[string]any{"code": 0, "fileList": rows, "urlList": rows})
 		case "/proxyserver/driveFileProxy/preProcess":
 			fmt.Fprint(w, `{"code":0}`)
-		case "/file/p1", "/file/v":
+		case "/file/p1", "/file/p2", "/file/v":
+			mu.Lock()
+			defer mu.Unlock()
 			id := strings.TrimPrefix(r.URL.Path, "/file/")
 			probes[id]++
 			if id == "v" && probes[id] == 1 {
@@ -94,8 +99,12 @@ func TestLoginIncrementalGPS(t *testing.T) {
 		t.Fatalf("resume %v %s", err, out)
 	}
 	login(0)
-	if lists != 3 || probes["p1"] != 1 || probes["v"] != 3 {
+	if lists != 3 || probes["p1"] != 1 || probes["v"] != 3 || probes["p2"] != 1 {
 		t.Fatalf("unexpected calls %d %v", lists, probes)
+	}
+	out, _, code, err = runCLIWithHTTP(t, cfg, nil, "query", "--details", "--json", "--id", "p2")
+	if code != 0 || !strings.Contains(out, `"LensModel": "Prime"`) || !strings.Contains(out, `"Model": "Cam"`) {
+		t.Fatal(err, out)
 	}
 	out, _, code, err = runCLIWithHTTP(t, cfg, nil, "query", "--address", "West Lake", "--details", "--json")
 	if code != 0 || !strings.Contains(out, `"address_zh": "西湖"`) || !strings.Contains(out, `"id": "v"`) {

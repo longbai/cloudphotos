@@ -1,4 +1,4 @@
-// Command cloudphotos provides one entry point for Apple and Huawei libraries.
+// Command cloudphotos provides one entry point for Apple, Huawei and OPPO libraries.
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 
 func command(out, log io.Writer) *cobra.Command {
 	root := &cobra.Command{
-		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple and Huawei photos",
+		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple, Huawei and OPPO photos",
 		Example:      "  cloudphotos apple query --place 合肥 --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place 合肥 --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only --download-missing",
 		SilenceUsage: true, SilenceErrors: true,
 	}
@@ -35,7 +35,7 @@ func command(out, log io.Writer) *cobra.Command {
 		},
 	}
 	a.SetHelpFunc(func(cmd *cobra.Command, args []string) { _ = apple.Run([]string{"--help"}, out, log) })
-	root.AddCommand(a, huawei.Command(out, log), &cobra.Command{Use: "version", Short: "Print the cloudphotos version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+	root.AddCommand(a, huawei.Command(out, log), huawei.OPPOCommand(out, log), &cobra.Command{Use: "version", Short: "Print the cloudphotos version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		_, err := fmt.Fprintln(out, "cloudphotos", root.Version)
 		return err
 	}})
@@ -61,7 +61,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) int {
 
 func main() {
 	ctx := context.Background()
-	if len(os.Args) > 1 && os.Args[1] == "huawei" {
+	if len(os.Args) > 1 && (os.Args[1] == "huawei" || os.Args[1] == "oppo") {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()

@@ -86,7 +86,10 @@ func exifMeta(r io.Reader) (local, offset string, lat, lon *float64) {
 	return "", "", nil, nil
 }
 
-func parseTIFF(b []byte) (local, offset string, lat, lon *float64) {
+func parseTIFF(b []byte) (string, string, *float64, *float64) {
+	return parseTIFFInfo(b, nil)
+}
+func parseTIFFInfo(b []byte, info *model.EXIF) (local, offset string, lat, lon *float64) {
 	if len(b) < 8 {
 		return "", "", nil, nil
 	}
@@ -123,6 +126,10 @@ func parseTIFF(b []byte) (local, offset string, lat, lon *float64) {
 						out[tag] = b[vo : vo+cnt]
 					}
 				}
+			case 3: // SHORT
+				if cnt == 1 {
+					out[tag] = b[e+8 : e+10]
+				}
 			case 4: // LONG
 				out[tag] = b[e+8 : e+12]
 			case 5: // RATIONAL (8 bytes each)
@@ -136,8 +143,32 @@ func parseTIFF(b []byte) (local, offset string, lat, lon *float64) {
 		return out
 	}
 	ifd0 := readIFD(bo.Uint32(b[4:]))
+	text := func(v []byte) string {
+		if len(v) > 1024 {
+			return ""
+		}
+		return strings.Trim(string(v), "\x00 ")
+	}
+	if info != nil {
+		info.Make, info.Model = text(ifd0[0x010f]), text(ifd0[0x0110])
+	}
 	if ptr := ifd0[0x8769]; len(ptr) == 4 {
 		exif := readIFD(bo.Uint32(ptr))
+		if info != nil {
+			rational := func(v []byte) float64 {
+				if len(v) != 8 || bo.Uint32(v[4:]) == 0 {
+					return 0
+				}
+				return float64(bo.Uint32(v)) / float64(bo.Uint32(v[4:]))
+			}
+			info.LensMake, info.LensModel = text(exif[0xa433]), text(exif[0xa434])
+			info.FocalLength = rational(exif[0x920a])
+			info.FNumber = rational(exif[0x829d])
+			info.ExposureTime = rational(exif[0x829a])
+			if v := exif[0x8827]; len(v) == 2 {
+				info.ISO = bo.Uint16(v)
+			}
+		}
 		dt := strings.TrimRight(string(exif[0x9003]), "\x00 ")
 		if len(dt) == 19 && dt[4] == ':' && dt[7] == ':' {
 			cand := dt[0:4] + "-" + dt[5:7] + "-" + dt[8:10] + "T" + dt[11:19]
@@ -149,6 +180,9 @@ func parseTIFF(b []byte) (local, offset string, lat, lon *float64) {
 				}
 			}
 		}
+	}
+	if info != nil {
+		info.DateTimeOriginal, info.OffsetTimeOriginal = local, offset
 	}
 	if ptr := ifd0[0x8825]; len(ptr) == 4 {
 		gps := readIFD(bo.Uint32(ptr))
