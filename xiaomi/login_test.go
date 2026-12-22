@@ -24,6 +24,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestLoginAndStatus(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	path := filepath.Join(home, ".cloudphotos", "xiaomi", "profiles", "work", "session.json")
 	user := "123"
 	approved := true
