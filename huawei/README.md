@@ -37,7 +37,7 @@ cloudphotos huawei auth status --verify
 
 ## 本地存储
 
-默认目录为 `$HOME/.cloudphotos/huawei/`。用 `--config-dir` 可覆盖该目录。额外的 Profile 使用 `profiles/<名称>/` 隔离会话、图库和预览，共用地名库。
+默认目录为 `$HOME/.cloudphotos/huawei/`。用 `--config-dir` 可覆盖该目录。额外的 Profile 使用 `profiles/<名称>/` 隔离会话、图库和预览，共用地名库。参见[多账号登录和查询示例](../README.md#华为和-oppo-多账号)。
 
 | 路径 | 内容 |
 |---|---|

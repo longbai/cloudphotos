@@ -38,6 +38,22 @@ cloudphotos query --providers apple,huawei,oppo --address 合肥 --only-photos -
 
 华为和 OPPO 共用下载和校验逻辑。使用 `cloudphotos-index.json` 描述离线来源，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
 
+## 华为和 OPPO 多账号
+
+华为和 OPPO 都支持 `--profile`。只有一个账号时可省略，默认使用 `default`。同一厂商有第二个账号时，可以给它起个本地名称，例如 `work`。首次登录时用第二个账号扫码，之后查询、预览和导出都带上同一个名称。省略参数会回到默认账号。
+
+```sh
+# 用第二个 OPPO 账号登录，统计在合肥拍摄的照片
+cloudphotos oppo --profile work auth login
+cloudphotos oppo --profile work query --address 合肥 --only-photos --count
+
+# 华为账号需要单独登录
+cloudphotos huawei --profile work auth login
+cloudphotos huawei --profile work query --address 合肥 --only-photos --count
+```
+
+两个 `work` 的登录凭证、图库索引和预览缓存分别位于 `~/.cloudphotos/oppo/profiles/work/` 和 `~/.cloudphotos/huawei/profiles/work/`。地名库仍然共用。
+
 ## 查询、选片和原件导出
 
 ```sh
@@ -73,7 +89,7 @@ cloudphotos "$V" verify "$DEST" --json
 ```
 
 - Apple 用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。
-- 华为用 `--profile` 选择索引，首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
+- 华为首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
 - OPPO 仅在首次或重新登录时使用 macOS 或 Linux 上的独立 Chrome 配置。登录后的扫描、预览与下载全部使用 Go。运行 `cloudphotos oppo auth login`，用 OPPO 手机扫描终端二维码并确认，在专用 Chrome 窗口完成相册授权。窗口自动关闭后由 Go 扫描。
 - 华为和 OPPO 会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。使用 `query --details --json` 查看。
 - 厂商缓存位于 `~/.cloudphotos/<厂商名>/`。
