@@ -22,6 +22,7 @@ CP="${CODEX_HOME:-$HOME/.codex}/skills/cloudphotos/scripts/run"
 - 云账号使用 `--profile` 选择本地配置。省略时使用 `default`，实际账号由该配置的登录会话决定。登录、查询、预览和导出全程保持 `--profile`、`--config-dir` 一致。
 - 小米使用 `"$CP" xiaomi auth login`。让用户用小米手机扫描终端二维码并确认，登录后自动建立索引。不要转发二维码或会话。
 - 百度仅支持网盘根目录下 `来自: 设备名/DCIM/Camera` 的相机相册，支持全角冒号。需要登录时用 `"$CP" baidu auth login`，让用户用百度网盘 App 扫描终端中的官网二维码。仅在需要网页验证时使用 `--browser`。不要将二维码或会话复制到对话或日志。
+- Apple 在 macOS 上需要为运行终端开启「系统设置 → 隐私与安全性」中的**完全磁盘访问权限**（读 `Photos.sqlite` 与本地文件，否则报 `operation not permitted`）和**照片**权限（PhotoKit 预览与 iCloud 原件补取，否则报 `Photos access denied`），读取选中项或联动「照片」应用还需开启**自动化 → 照片**。**开启权限后必须完全退出并新开终端再执行命令**，否则旧终端会话或未授权宿主进程仍会访问失败。详见 [Apple 权限与预检](references/apple.md)。
 - 华为登录、扫描、地点反查、离线导入、续传和查重见 [华为操作](references/huawei.md)。已有索引时直接查，不要主动扫码或重复扫描。
 
 - OPPO 先查已有索引。首次使用在 macOS 或 Linux 执行 `"$CP" oppo auth login`，用 OPPO 手机扫描本机终端最新的二维码并确认，再在同一 Chrome 窗口完成相册授权。不要把二维码发到聊天或日志。仅手动登录时使用 `auth login --browser`。登录后关闭 Chrome 并自动扫描，后续用 `scan` 刷新。会话检查、扫描、预览和下载均由 Go 直接完成。保护本地 `session.json`，不要输出内容。只读网页当前数据源，优先使用列表坐标。不要索要密码、验证码或 Cookie。
@@ -44,7 +45,7 @@ V=apple  # 或 baidu、huawei、oppo、xiaomi
 - 仅需统计或元数据时停在 query。读取 `count` 和 `items[].id/name/type`，统计总量去掉 limit。相册用 `--album`，日期下界包含当天，`--before` 不含当天。地名受索引完整性影响，必要时查 `places --json` 或使用其他语言的地名。
 - 按画面选片用 `thumb`（别名 `some` 和 `thumbnail`）。默认 12 项，最多 100 项。只读缓存加 `--local-only`。打开成功的 `items[].path` 核对画面，再按 ID 取大图。检查 `failed` 和每项 `error`，有部分失败时仍处理成功项。按 offset + count 翻页，达到 total 或没有新项时停止。视频预览只代表封面。
 - Apple 多库时加 `--library "$LIB"`。优先直接读取图库已有 JPEG，勿改动返回的文件。缺图时查独立缓存，再通过 PhotoKit 请求显示图并缓存为 PNG。流量由系统决定。百度、华为、OPPO 和小米预览直接获取服务端图片。预览不能当原件。
-- 如果 macOS 拒绝访问，区分当前进程与已授权终端。可在用户已授权的终端运行 `cloudphotos apple preflight --photokit`，分别检查数据库、当前图库与 PhotoKit。不要反复触发授权或默认为空图库。
+- 如果 macOS 拒绝访问，区分当前进程与已授权终端。开启权限后必须完全退出并新开已授权终端，再运行 `cloudphotos apple preflight --photokit`，分别检查数据库、当前图库与 PhotoKit。不要在旧终端会话或无权限进程中反复重试触发授权，也不要默认为空图库。
 
 ## 下载与验证
 
