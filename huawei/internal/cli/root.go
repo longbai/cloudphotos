@@ -22,7 +22,7 @@ var _ source.RevisionClient = (*hw.CloudClient)(nil)
 func NewRoot(a *App) *cobra.Command {
 	a.Provider = storage.Huawei
 	a.Connect = a.connect
-	a.WorkerEnv = "HUAWEIPHOTOS_GPS_WORKERS"
+	a.WorkerEnv = "HUAWEIPHOTOS_METADATA_WORKERS"
 
 	cmd := cli.NewRoot(&a.App)
 	cmd.Short = "Search, compare and back up Huawei Photos libraries"

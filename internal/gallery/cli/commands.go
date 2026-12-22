@@ -155,7 +155,7 @@ func (a *App) cmdImport() *cobra.Command {
 				}
 				src.Close()
 			}
-			return a.RunScan(cmd, args, digest, false, false)
+			return a.RunScan(cmd, args, digest)
 		}}
 	cmd.Flags().BoolVar(&digest, "digest", false, "Index SHA-256 for comparisons")
 	return cmd
@@ -163,50 +163,22 @@ func (a *App) cmdImport() *cobra.Command {
 
 func (a *App) cmdScan() *cobra.Command {
 	var sources []string
-	var digest, gpsOnly, skipGPS bool
-	var from, before string
+	var digest bool
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Index a cloud library, local directory or ZIP archive",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if cmd.Flags().Changed("only-movies") && !gpsOnly {
-				return apperr.Usagef("--only-movies requires --gps-only")
-			}
-			if from != "" || before != "" {
-				if !gpsOnly {
-					return apperr.Usagef("--from and --before require --gps-only")
-				}
-				for _, d := range []string{from, before} {
-					if d != "" {
-						if _, err := time.Parse(time.DateOnly, d); err != nil {
-							return apperr.Usagef("expected date YYYY-MM-DD")
-						}
-					}
-				}
-				if before != "" && before <= from {
-					return apperr.Usagef("--before must be later than --from")
-				}
-			}
-			return a.RunScan(cmd, sources, digest, gpsOnly, skipGPS)
+			return a.RunScan(cmd, sources, digest)
 		},
 	}
-	a.GPSFlags(cmd)
-	cmd.Flags().StringVar(&from, "from", "", "Resume GPS from this date inclusive (YYYY-MM-DD)")
-	cmd.Flags().StringVar(&before, "before", "", "Resume GPS before this date exclusive (YYYY-MM-DD)")
-	cmd.Flags().Bool("only-movies", false, "Limit --gps-only to videos")
-
-	cmd.Flags().BoolVar(&gpsOnly, "gps-only", false, "Resume EXIF and GPS indexing from the current cloud snapshot")
-	cmd.Flags().BoolVar(&skipGPS, "skip-gps", false, "Skip reading original file ranges for EXIF and GPS")
-	cmd.MarkFlagsMutuallyExclusive("gps-only", "skip-gps")
+	a.MetadataFlags(cmd)
 	cmd.Flags().StringArrayVar(&sources, "source", nil, "Directory or ZIP archive to index (repeatable)")
 	cmd.Flags().BoolVar(&digest, "digest", false, "Compute SHA-256 digests during scan (for --duplicate)")
-	cmd.MarkFlagsMutuallyExclusive("gps-only", "source")
-	cmd.MarkFlagsMutuallyExclusive("gps-only", "digest")
 	return cmd
 }
 
-func (a *App) RunScan(cmd *cobra.Command, sources []string, digest, gpsOnly, skipGPS bool) error {
+func (a *App) RunScan(cmd *cobra.Command, sources []string, digest bool) error {
 	fmtMode, err := a.OutputFormat(false)
 	if err != nil {
 		return err
@@ -264,19 +236,6 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest, gpsOnly, ski
 		defer src.Close()
 	}
 	cloud, isCloud := src.(source.MetadataSource)
-	if gpsOnly {
-		if !isCloud {
-			return apperr.Usagef("--gps-only requires a cloud profile")
-		}
-		result, err := a.FillGPS(cmd, c, cloud)
-		if err != nil {
-			return err
-		}
-		if fmtMode == "json" {
-			return a.WriteJSON(result)
-		}
-		return nil
-	}
 	var progress func(int)
 	if f, ok := a.Err.(*os.File); ok && isatty.IsTerminal(f.Fd()) && b.Kind == catalog.KindCloud {
 		progress = func(n int) { fmt.Fprintf(f, "\rIndexed %d cloud items...", n) }
@@ -288,7 +247,7 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest, gpsOnly, ski
 	if err != nil {
 		return err
 	}
-	if !isCloud || skipGPS {
+	if !isCloud {
 		path, err := gps2city.DefaultPath()
 		if err != nil {
 			return err
@@ -304,13 +263,13 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest, gpsOnly, ski
 			}
 		}
 	}
-	var gps *catalog.GPSResult
-	if isCloud && !skipGPS {
-		result, err := a.FillGPS(cmd, c, cloud)
+	var metadata *catalog.MetadataResult
+	if isCloud {
+		result, err := a.IndexMetadata(cmd, c, cloud)
 		if err != nil {
 			return err
 		}
-		gps = &result
+		metadata = &result
 	}
 	for _, w := range res.Warnings {
 		fmt.Fprintf(a.Err, "warning: %s\n", w)
@@ -325,7 +284,7 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest, gpsOnly, ski
 			"albums":         res.Albums,
 			"missing":        res.Missing,
 			"hashed":         res.Hashed,
-			"gps":            gps,
+			"metadata":       metadata,
 			"warnings":       len(res.Warnings),
 		})
 	}
@@ -340,53 +299,50 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest, gpsOnly, ski
 	return nil
 }
 
-func (a *App) GPSFlags(cmd *cobra.Command) {
-	cmd.Flags().Int("gps-workers", 2, "Concurrent GPS reads (1-12, 1 uses single-file mode)")
+func (a *App) MetadataFlags(cmd *cobra.Command) {
+	cmd.Flags().Int("metadata-workers", 2, "Concurrent metadata reads (1-12, 1 uses single-file mode)")
 	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
-		if raw := os.Getenv(a.WorkerEnv); raw != "" && !cmd.Flags().Changed("gps-workers") {
+		if raw := os.Getenv(a.WorkerEnv); raw != "" && !cmd.Flags().Changed("metadata-workers") {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 || n > 12 {
 				return apperr.Usagef("%s must be between 1 and 12", a.WorkerEnv)
 			}
-			if err := cmd.Flags().Set("gps-workers", strconv.Itoa(n)); err != nil {
+			if err := cmd.Flags().Set("metadata-workers", strconv.Itoa(n)); err != nil {
 				return err
 			}
 		}
-		n, _ := cmd.Flags().GetInt("gps-workers")
+		n, _ := cmd.Flags().GetInt("metadata-workers")
 		if n < 1 || n > 12 {
-			return apperr.Usagef("--gps-workers must be between 1 and 12")
+			return apperr.Usagef("--metadata-workers must be between 1 and 12")
 		}
 		return nil
 	}
 }
 
-func (a *App) FillGPS(cmd *cobra.Command, c *catalog.Catalog, cloud source.MetadataSource) (catalog.GPSResult, error) {
-	fmt.Fprintln(a.Err, "Indexing image EXIF and video GPS. Ctrl+C to pause, scan --gps-only to resume.")
-	workers, _ := cmd.Flags().GetInt("gps-workers")
+func (a *App) IndexMetadata(cmd *cobra.Command, c *catalog.Catalog, cloud source.MetadataSource) (catalog.MetadataResult, error) {
+	fmt.Fprintln(a.Err, "Indexing media metadata. Interrupted reads resume automatically.")
+	workers, _ := cmd.Flags().GetInt("metadata-workers")
 	start := time.Now()
 	book, err := a.openBook(cmd)
 	if err != nil {
-		return catalog.GPSResult{}, fmt.Errorf("initialize addresses: %w", err)
+		return catalog.MetadataResult{}, fmt.Errorf("initialize addresses: %w", err)
 	}
 	defer book.Close()
 	if _, err = c.IndexAddresses(cmd.Context(), book); err != nil {
-		return catalog.GPSResult{}, err
+		return catalog.MetadataResult{}, err
 	}
-	from, _ := cmd.Flags().GetString("from")
-	before, _ := cmd.Flags().GetString("before")
-	movies, _ := cmd.Flags().GetBool("only-movies")
-	result, err := c.FillGPSWithBook(cmd.Context(), cloud, workers, func(i, n int) {
+	result, err := c.IndexMetadata(cmd.Context(), cloud, workers, func(i, n int) {
 		if i == 0 {
-			fmt.Fprintf(a.Err, "GPS: %d files pending, concurrency %d\n", n, workers)
+			fmt.Fprintf(a.Err, "Metadata: %d files pending, concurrency %d\n", n, workers)
 			return
 		}
 		rate := float64(i) / time.Since(start).Seconds()
 		eta := time.Duration(float64(n-i) / rate * float64(time.Second))
-		fmt.Fprintf(a.Err, "GPS: %d/%d (%.1f%%), %.2f files/s, ETA %s\n", i, n, 100*float64(i)/float64(n), rate, eta.Round(time.Second))
-	}, book, from, before, movies)
-	fmt.Fprintf(a.Err, "GPS: %d checked, %d located, %d with place names, %d failed.\n", result.Checked, result.Located, result.Addressed, result.Failed)
+		fmt.Fprintf(a.Err, "Metadata: %d/%d (%.1f%%), %.2f files/s, ETA %s\n", i, n, 100*float64(i)/float64(n), rate, eta.Round(time.Second))
+	}, book)
+	fmt.Fprintf(a.Err, "Metadata: %d checked, %d located, %d with place names, %d failed.\n", result.Checked, result.Located, result.Addressed, result.Failed)
 	if err != nil {
-		return result, fmt.Errorf("catalog saved, GPS incomplete: %w", err)
+		return result, fmt.Errorf("catalog saved, metadata incomplete: %w", err)
 	}
 	return result, nil
 }
@@ -438,7 +394,7 @@ func (a *App) cmdInfo() *cobra.Command {
 			}
 
 			var photos, videos, missing, files, unknownSize, unknownTime, unknownQuality int
-			var cameras, lenses, exifPending int
+			var cameras, lenses, metadataPending int
 			var located, addressed, pending, favPhotos, favVideos int
 			var knownBytes int64
 			for i := range snap.Assets {
@@ -454,8 +410,8 @@ func (a *App) cmdInfo() *cobra.Command {
 						favPhotos++
 					}
 				}
-				if as.EXIFPending {
-					exifPending++
+				if as.MetadataPending {
+					metadataPending++
 				}
 				if as.EXIF != nil {
 					if as.EXIF.Model != "" || as.EXIF.Make != "" {
@@ -465,7 +421,7 @@ func (a *App) cmdInfo() *cobra.Command {
 						lenses++
 					}
 				}
-				if as.GPSPending {
+				if as.LocationUnknown() {
 					pending++
 				}
 				if as.Latitude != nil && as.Longitude != nil {
@@ -507,20 +463,20 @@ func (a *App) cmdInfo() *cobra.Command {
 					sources, kind = b.Paths, b.Kind
 				}
 				return a.WriteJSON(map[string]any{
-					"schema_version":  model.SchemaVersion,
-					"profile":         a.Profile,
-					"source_kind":     kind,
-					"sources":         sources,
-					"last_scan":       snap.Scan.FinishedAt,
-					"assets":          photos + videos,
-					"photos":          photos,
-					"videos":          videos,
-					"favorite":        favPhotos + favVideos,
-					"favorite_photos": favPhotos,
-					"favorite_videos": favVideos,
-					"no_location":     photos + videos - located - pending,
-					"exif_pending":    exifPending, "with_camera": cameras, "with_lens": lenses,
-					"gps_pending": pending, "located": located, "addressed": addressed,
+					"schema_version":   model.SchemaVersion,
+					"profile":          a.Profile,
+					"source_kind":      kind,
+					"sources":          sources,
+					"last_scan":        snap.Scan.FinishedAt,
+					"assets":           photos + videos,
+					"photos":           photos,
+					"videos":           videos,
+					"favorite":         favPhotos + favVideos,
+					"favorite_photos":  favPhotos,
+					"favorite_videos":  favVideos,
+					"no_location":      photos + videos - located - pending,
+					"metadata_pending": metadataPending, "with_camera": cameras, "with_lens": lenses,
+					"located": located, "addressed": addressed,
 					"missing":         missing,
 					"albums":          len(snap.Albums),
 					"files":           files,
@@ -540,8 +496,8 @@ func (a *App) cmdInfo() *cobra.Command {
 			fmt.Fprintf(tw, "Last scan:\t%s\n", snap.Scan.FinishedAt)
 			fmt.Fprintf(tw, "Assets:\t%d (%d photos, %d videos)\n", photos+videos, photos, videos)
 			fmt.Fprintf(tw, "Favorites:\t%d (%d photos, %d videos)\n", favPhotos+favVideos, favPhotos, favVideos)
-			fmt.Fprintf(tw, "EXIF:\t%d with camera, %d with lens, %d pending\n", cameras, lenses, exifPending)
-			fmt.Fprintf(tw, "GPS:\t%d located, %d with place names, %d pending\n", located, addressed, pending)
+			fmt.Fprintf(tw, "Metadata:\t%d with camera, %d with lens, %d pending\n", cameras, lenses, metadataPending)
+			fmt.Fprintf(tw, "GPS:\t%d located, %d with place names\n", located, addressed)
 			fmt.Fprintf(tw, "Albums:\t%d\n", len(snap.Albums))
 			fmt.Fprintf(tw, "Files:\t%d (%d bytes known)\n", files, knownBytes)
 			fmt.Fprintf(tw, "Unknown:\t%d size, %d capture_time, %d quality\n", unknownSize, unknownTime, unknownQuality)
@@ -857,7 +813,7 @@ func (a *App) cmdQuery() *cobra.Command {
 					r.Title, r.Description, r.Keywords, r.Persons, r.Labels = as.Title, as.Description, as.Keywords, as.Persons, as.Labels
 					r.Edited, r.Live, r.HasRaw, r.Screenshot = as.Edited, as.Live, as.HasRaw, as.Screenshot
 					hasLoc := as.Latitude != nil && as.Longitude != nil
-					if !as.GPSPending {
+					if !as.LocationUnknown() {
 						r.HasLocation = &hasLoc
 					}
 					r.Latitude, r.Longitude, r.Places = as.Latitude, as.Longitude, as.Places

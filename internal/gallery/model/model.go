@@ -33,37 +33,36 @@ const (
 
 // Asset is one logical library item (photo, video, live photo...).
 type Asset struct {
-	EXIF           *EXIF
-	EXIFPending    bool
-	ID             string
-	Name           string // original file name of the primary resource
-	Type           string
-	TakenLocal     string // "2006-01-02T15:04:05" local wall clock at capture place; "" if unknown
-	TakenOffset    string // "+08:00", "Z" or "" if unknown
-	Latitude       *float64
-	Longitude      *float64
-	GPSFromListing bool // Coordinates supplied by the listing can change independently of the file.
-	GPSPending     bool // Cloud metadata scan has not finished for this resource.
-	Favorite       *bool
-	Edited         *bool
-	Live           *bool
-	Screenshot     *bool
-	HasRaw         *bool
-	Title          *string
-	Description    *string
-	Keywords       []string // nil means unknown
-	Persons        []string
-	Places         []string
-	AddressZH      string
-	AddressEN      string
-	CountryZH      string
-	CountryEN      string
-	Labels         []string
-	AlbumIDs       []string
-	AlbumNames     []string // Resolved when loading the snapshot.
-	Resources      []Resource
-	Missing        bool // seen in an earlier complete scan, absent in the current one
-	SourceKey      string
+	EXIF            *EXIF
+	MetadataPending bool // No completed read for this version. Empty tags are a completed result.
+	ID              string
+	Name            string // original file name of the primary resource
+	Type            string
+	TakenLocal      string // "2006-01-02T15:04:05" local wall clock at capture place; "" if unknown
+	TakenOffset     string // "+08:00", "Z" or "" if unknown
+	Latitude        *float64
+	Longitude       *float64
+	GPSFromListing  bool // Coordinates supplied by the listing can change independently of the file.
+	Favorite        *bool
+	Edited          *bool
+	Live            *bool
+	Screenshot      *bool
+	HasRaw          *bool
+	Title           *string
+	Description     *string
+	Keywords        []string // nil means unknown
+	Persons         []string
+	Places          []string
+	AddressZH       string
+	AddressEN       string
+	CountryZH       string
+	CountryEN       string
+	Labels          []string
+	AlbumIDs        []string
+	AlbumNames      []string // Resolved when loading the snapshot.
+	Resources       []Resource
+	Missing         bool // seen in an earlier complete scan, absent in the current one
+	SourceKey       string
 }
 
 // Resource is one physical file belonging to an asset.
@@ -206,4 +205,9 @@ type EXIF struct {
 	ExposureTime       float64 `json:"exposure_seconds,omitempty"`
 	DateTimeOriginal   string  `json:"date_time_original,omitempty"`
 	OffsetTimeOriginal string  `json:"offset_time_original,omitempty"`
+}
+
+// LocationUnknown distinguishes an unfinished read from a file with no coordinates.
+func (a *Asset) LocationUnknown() bool {
+	return a.MetadataPending && (a.Latitude == nil || a.Longitude == nil)
 }

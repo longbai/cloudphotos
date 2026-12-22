@@ -63,10 +63,9 @@ func (a *App) connect(ctx context.Context, dir string, interactive bool) (cli.Co
 }
 func (a *App) cmdOPPOAuth() *cobra.Command {
 	cmd := &cobra.Command{Use: "auth", Short: "Manage the OPPO session"}
-	var skip, skipGPS bool
+	var skip bool
 	login := &cobra.Command{Use: "login", Short: "Sign in with a terminal QR code and scan the OPPO gallery", Args: cobra.NoArgs}
-	a.GPSFlags(login)
-	login.Flags().BoolVar(&skipGPS, "skip-gps", false, "Skip original EXIF and GPS reads")
+	a.MetadataFlags(login)
 	login.Flags().BoolVar(&a.browserLogin, "browser", false, "Sign in manually in the dedicated Chrome window")
 	login.Flags().BoolVar(&skip, "skip-scan", false, "Sign in without indexing")
 	status := &cobra.Command{Use: "status", Short: "Check OPPO access online", Args: cobra.NoArgs}
@@ -89,7 +88,7 @@ func (a *App) cmdOPPOAuth() *cobra.Command {
 					return err
 				}
 			} else if c == login && !skip {
-				return a.RunScan(c, nil, false, false, skipGPS)
+				return a.RunScan(c, nil, false)
 			} else {
 				dir, err := a.ConfigPath()
 				if err != nil {

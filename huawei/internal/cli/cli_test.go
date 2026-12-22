@@ -40,7 +40,7 @@ func writeFile(t *testing.T, p string, data []byte) {
 	}
 }
 
-// buildABC creates the standard A/B/C regression fixture from docs/features.md:
+// buildABC creates the standard A/B/C regression fixture:
 //   - A: photo, album 相机, favorite=true
 //   - B: live photo (photo + live_video), albums 相机 & 旅行, favorite=unknown (nil)
 //   - C: video, album 旅行, favorite=false

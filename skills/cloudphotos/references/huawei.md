@@ -5,8 +5,8 @@
 ## 先确定请求需要什么
 
 - 读取前自动核对来源变化。刷新失败时注意提示和索引时效。用户指定的 `--profile` 和 `--config-dir` 要在整个流程中保持一致。默认 Profile 是 default，数据目录为 `~/.cloudphotos/huawei/`，缩略图在 `thumbnail/`，大图预览在 `cache/large/`。多库不明确时查看 `list --json`。
-- 查看 `info --json` 的 assets、photos、videos、located、addressed、gps_pending 和 last_scan。located 是有坐标的数量，addressed 是带地点名的数量。不要把索引完成、GPS 检查完成和原件备份完成混为一谈。
-- “继续下载”先核对上下文、现有进程和进度。GPS 补扫用 `scan --gps-only`，备份续传要用原目标、原筛选和原模板执行 `export --update`。不要重复启动正在运行的任务。缺少目标或无法区分时再询问。
+- 查看 `info --json` 的 assets、photos、videos、located、addressed、metadata_pending 和 last_scan。located 是有坐标的数量，addressed 是带地点名的数量。不要把索引完成、元数据读取完成和原件备份完成混为一谈。
+- “继续下载”先核对上下文、现有进程和进度。备份续传要用原目标、原筛选和原模板执行 `export --update`。不要重复启动正在运行的任务。缺少目标或无法区分时再询问。
 - 用户要求登录、刷新或续扫时，按[登录和进度](#登录和进度)执行。云端刷新和下载都依赖会话，离线目录和 ZIP 不需要账号。
 
 ## 查找与选片
@@ -25,16 +25,16 @@
 - 普通 `query --json` 读 items 和 count。先用不带 limit 的 `--count` 统计总量，再限制展示。多组件项目可能对应多个文件。查询重复项返回组内所有成员，不能将成员数当成可删除数量。
 - 国家或城市用 `query --address 泰国 --only-photos --count`，精确匹配中英文索引。找附近照片用 `query --address Bangkok --radius-km 10`，重名时用 `address lookup` 查看候选，再选 `--near 纬度,经度`。城市按最近居民点估算，中文缺失时试英文。不要把城市中心半径当作行政区。
 - 已有 GPS 可通过 `address init [本地ZIP或CSV]` 回填。无库且无本地包会下载 GeoNames。地名库统一保存在 `~/.cloudphotos/addresses.sqlite`。导入 `address import FILE` 后，其他图库用 `address refresh` 更新，不必重新扫码。
-- `--place` 匹配已存地点名。中国行政区通常到区县。地点名无结果时检查 `--location --no-place` 和 gps_pending，避免误报没有拍摄记录。不要把私人坐标发送到外部地图服务。
+- `--place` 匹配已存地点名。中国行政区通常到区县。地点名无结果时检查 `--location --no-place` 和 metadata_pending，避免误报没有拍摄记录。不要把私人坐标发送到外部地图服务。
 - `info --capabilities` 检查人物、关键词、标签等字段。依赖已存数据，不声称能自动识别人脸。只在需要时展示具体文件名、ID 和精确位置。
 - 可复用 `--favorite`、`--regex`、`--match-template`、`--from-time`、`--to-time`、`--id`。大批选择可用 `uuid` 每行一个 ID，配合 `--uuid-from-file` 或 `--skip-uuid-from-file`。复用清单前确认来源命令成功。
 
 ## 登录和进度
 
 - 仅需缓存预览时使用 `--local-only`。云端命令会先复用会话。仅需诊断时用 `auth status --verify --json`。缺少会话或复核确认失效时，在用户可见的当前终端执行 `auth login --skip-scan`，成功后重试原命令。仅在用户要求强制换码时加 `--qr`，提示用华为手机「设置 → 华为账号 → 扫一扫」并确认。不要让用户粘贴 Cookie，也不要复制二维码、会话或签名链接到聊天或日志。
-- 登录默认同步清单并补 GPS。仅登录或恢复已有任务用 `auth login --skip-scan`。只刷新清单用 `scan --skip-gps`。GPS 默认 2 路，遵守用户指定的并发数。避免无意触发耗时的全量读取或 `scan --digest`。
+- 登录默认读取清单和元数据。仅登录用 `auth login --skip-scan`。元数据读取默认 2 路，遵守用户指定的并发数。避免无意触发耗时的全量读取或 `scan --digest`。
 - 扫码只使用当前终端，不打开新窗口或标签页。如果后台输出对用户不可见，先给出在当前终端可直接执行的登录命令，保留原有 Profile 和配置目录参数。不要在后台启动扫码。
-- 续扫 GPS 时，核对进程和两次 `info --json` 的 gps_pending 变化后报告进度。
+- 读取元数据时，核对进程和两次 `info --json` 的 metadata_pending 变化后报告进度。
 - 单次 401 或退出码 3 不足以判定会话过期。超时、限流或服务端故障时保留会话，不发起扫码。二维码自动刷新，不连续发起多个登录。退出码 2 检查参数与来源能力，4 表示部分失败，5 表示校验发现差异。
 
 ## 导出原件与检查备份

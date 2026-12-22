@@ -90,7 +90,16 @@ func TestDispatch(t *testing.T) {
 	if result := execute(t, "completion", "zsh"); !strings.Contains(result, "cloudphotos") {
 		t.Fatal(result)
 	}
-	for _, args := range [][]string{{"query"}, {"applephotos"}, {"invalid"}, {"huawei", "invalid"}, {"apple", "import"}, {"oppo", "edit"}, {"oppo", "scan", "--gps-only", "--skip-gps"}, {"apple", "query", "--config-dir", "other"}, {"huawei", "query", "--library", "other"}} {
+}
+
+func TestRejectInvalidCommandsAndForeignFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"query"}, // Parallel queries require a provider selection.
+		{"invalid"},
+		{"huawei", "invalid"},
+		{"apple", "query", "--config-dir", "other"},
+		{"huawei", "query", "--library", "other"},
+	} {
 		var out bytes.Buffer
 		if run(context.Background(), args, &out, &out) == 0 {
 			t.Errorf("accepted %v", args)

@@ -1,6 +1,6 @@
 ---
 name: cloudphotos
-description: 通过 cloudphotos 查询 OPPO 云相册、华为云图库、Apple 照片和 iCloud 照片。适用于按地点、日期、相册查找照片和视频，用缩略图选片、查看大图、下载原件、导出和校验备份，以及华为扫码登录、GPS 续扫和本地索引查询。仅在用户要操作或查询图库时使用。
+description: 通过 cloudphotos 查询 OPPO 云相册、华为云图库、Apple 照片和 iCloud 照片。适用于按地点、日期、相册查找照片和视频，用缩略图选片、查看大图、下载原件、导出和校验备份，以及华为扫码登录、元数据读取和本地索引查询。仅在用户要操作或查询图库时使用。
 ---
 
 # 云相册
@@ -21,7 +21,7 @@ CP="${CODEX_HOME:-$HOME/.codex}/skills/cloudphotos/scripts/run"
 
 - OPPO 先查已有索引。首次使用在 macOS 或 Linux 执行 `"$CP" oppo auth login`，用 OPPO 手机扫描本机终端最新的二维码并确认，再在同一 Chrome 窗口完成相册授权。不要把二维码发到聊天或日志。仅手动登录时使用 `auth login --browser`。登录后关闭 Chrome 并自动扫描，后续用 `scan` 刷新。会话检查、扫描、预览和下载均由 Go 直接完成。保护本地 `oppo-session.json`，不要输出内容。只读网页当前数据源，优先使用列表坐标。不要索要密码、验证码或 Cookie。
 
-- 华为、OPPO 的云端索引都支持照片 EXIF。用 `query --only-photos --details --json` 查看相机、镜头和地址，`info --json` 查看 exif_pending。用户要求补扫时用 `scan --gps-only`，会分段读取原件。
+- 华为、OPPO 的云端索引都支持照片 EXIF。用 `query --only-photos --details --json` 查看相机、镜头和地址，`info --json` 查看 metadata_pending。元数据读取成功后，缺失字段留空，不再补扫。
 
 - 各家图库独立。单查用 `"$CP" oppo query --address 合肥 --only-photos --json`，根据用户指定的图库替换厂商。多家并查用 `"$CP" query --providers huawei,oppo --address 合肥 --count --json`，结果按厂商分组。Apple 使用系统地点索引，华为和 OPPO 共用 `~/.cloudphotos/addresses.sqlite` 地名库。
 

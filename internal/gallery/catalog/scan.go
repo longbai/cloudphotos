@@ -100,12 +100,11 @@ func (c *Catalog) Scan(ctx context.Context, src source.Source, digest bool, prog
 			if isCloud {
 				p, hit := previous[metadataKey(&assets[i])]
 				assets[i].GPSFromListing = source.ValidGPS(assets[i].Latitude, assets[i].Longitude)
-				// A removed server location must not reappear from the old listing.
-				if p.fromListing && !assets[i].GPSFromListing {
-					p, hit = mediaMetadata{}, false
+				// Listing coordinates belong to the current listing, never the cached file.
+				if p.fromListing {
+					p.lat, p.lon = nil, nil
 				}
-				assets[i].EXIFPending = assets[i].Type == model.TypePhoto && !hit
-				assets[i].GPSPending = !hit && !source.ValidGPS(assets[i].Latitude, assets[i].Longitude)
+				assets[i].MetadataPending = !hit && (assets[i].Type == model.TypePhoto || !assets[i].GPSFromListing)
 				applyMetadata(&assets[i], p)
 			} else {
 				applyMetadata(&assets[i], mediaMetadata{})

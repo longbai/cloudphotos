@@ -81,6 +81,6 @@ func (a *App) refresh(cmd *cobra.Command, c *catalog.Catalog, b *catalog.Binding
 	if err != nil || !pending {
 		return err
 	}
-	_, err = c.FillGPSWithBook(ctx, client, 2, nil, book, "", "", false)
+	_, err = c.IndexMetadata(ctx, client, 2, nil, book)
 	return err
 }

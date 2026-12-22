@@ -118,9 +118,9 @@ func ReadMetadata(r model.Resource, fetch rangeReader, info *model.EXIF) (*float
 }
 
 type MetadataSource interface {
-	GPSBatch(context.Context, []model.Resource, int) []GPSReading
+	ReadMetadataBatch(context.Context, []model.Resource, int) []MetadataReading
 }
-type GPSReading struct {
+type MetadataReading struct {
 	EXIF     *model.EXIF
 	Lat, Lon *float64
 	Err      error

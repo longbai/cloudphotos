@@ -92,17 +92,16 @@ func TestOPPOCloud(t *testing.T) {
 	}
 	run(true, "auth", "login", "--address-file", file)
 	run(true, "scan")
-	run(true, "scan", "--gps-only")
 	if got := run(true, "query", "--details", "--json", "--id", "a"); !strings.Contains(got, `"lens_model": "Prime"`) || !strings.Contains(got, `"camera_model": "Cam"`) || !strings.Contains(got, `"address_en": "Hefei"`) || web.probes.Load() != 2 {
 		t.Fatal(got, web.probes.Load())
 	}
 	if run(true, "query", "--count") != "2" || run(true, "uuid", "--album", "Trip", "--only-photos") != "a" || run(true, "uuid", "--place", "合肥") != "a" {
 		t.Fatal("wrong index")
 	}
-	if web.opens != 7 || web.downloads != 0 {
+	if web.opens != 6 || web.downloads != 0 {
 		t.Fatal("each read should check the listing once without downloading originals")
 	}
-	// Simulate an existing GPS-only index, including a photo with known coordinates.
+	// Simulate an interrupted read for a photo with known coordinates.
 	db, err := catalog.Open(cfg, "default", false)
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +115,6 @@ func TestOPPOCloud(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run(true, "scan", "--gps-only")
 	if got := run(true, "query", "--details", "--json", "--id", "a"); !strings.Contains(got, `"lens_model": "Prime"`) || web.probes.Load() != 3 {
 		t.Fatal(got, web.probes.Load())
 	}
@@ -141,10 +139,10 @@ func TestOPPOCloud(t *testing.T) {
 	web.stall = false
 	web.changed = true
 	before := web.probes.Load()
-	if got := run(true, "uuid", "--address", "Hefei"); got != "c" || web.probes.Load() != before+2 {
+	if got := run(true, "uuid", "--address", "Hefei"); got != "c" || web.probes.Load() != before+1 {
 		t.Fatal("expected backdated addition and removal of old coordinates", got, web.probes.Load()-before)
 	}
-	if got := run(true, "query", "--count"); got != "3" || web.probes.Load() != before+2 {
+	if got := run(true, "query", "--count"); got != "3" || web.probes.Load() != before+1 {
 		t.Fatal("unchanged files were reread", got)
 	}
 	web.key = "oppo-other"

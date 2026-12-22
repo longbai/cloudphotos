@@ -29,7 +29,7 @@ func (a *App) cmdAuth() *cobra.Command {
 
 func (a *App) cmdAuthLogin() *cobra.Command {
 	var cookie, cookieFile, csrfToken, baseURL string
-	var fromStdin, useQR, qrPNG, skipScan, skipGPS bool
+	var fromStdin, useQR, qrPNG, skipScan bool
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Reuse the verified session or sign in to Huawei Cloud",
@@ -206,13 +206,11 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 				}
 				fmt.Fprintf(a.Err, "Indexed %d items (%d added).\n", res.Assets, res.Added)
 				report := map[string]any{"assets": res.Assets, "scan_id": res.ScanID, "added": res.Added}
-				if !skipGPS {
-					gps, err := a.FillGPS(cmd, c, cloud)
-					if err != nil {
-						return err
-					}
-					report["gps"] = gps
+				metadata, err := a.IndexMetadata(cmd, c, cloud)
+				if err != nil {
+					return err
 				}
+				report["metadata"] = metadata
 				summary = report
 			}
 			if fmtMode == "json" {
@@ -230,10 +228,9 @@ func (a *App) cmdAuthLogin() *cobra.Command {
 			return nil
 		},
 	}
-	a.GPSFlags(cmd)
+	a.MetadataFlags(cmd)
 	f := cmd.Flags()
 	f.BoolVar(&skipScan, "skip-scan", false, "Save the login without synchronizing the library")
-	f.BoolVar(&skipGPS, "skip-gps", false, "Index cloud metadata without probing original file ranges")
 	f.BoolVar(&useQR, "qr", false, "Force a fresh terminal QR login even if the stored session works")
 	f.BoolVar(&qrPNG, "qr-png", false, "Show a temporary PNG path instead of terminal blocks for QR login")
 	f.StringVar(&cookie, "cookie", "", "Cookie header from your logged-in cloud.huawei.com browser session")

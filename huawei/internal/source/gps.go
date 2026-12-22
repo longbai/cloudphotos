@@ -48,7 +48,7 @@ func (c *CloudClient) GPS(ctx context.Context, r model.Resource) (*float64, *flo
 	x := c.readGPS(ctx, r, "")
 	return x.Lat, x.Lon, x.Err
 }
-func (c *CloudClient) readGPS(ctx context.Context, r model.Resource, raw string) (x source.GPSReading) {
+func (c *CloudClient) readGPS(ctx context.Context, r model.Resource, raw string) (x source.MetadataReading) {
 	var tags model.EXIF
 	x.Lat, x.Lon, x.Err = source.ReadMetadata(r, func(start, n int64) ([]byte, error) { return c.gpsBytes(ctx, r, start, n, raw) }, &tags)
 	if tags != (model.EXIF{}) {
@@ -92,10 +92,10 @@ func (c *CloudClient) gpsLinks(ctx context.Context, rs []model.Resource) ([]stri
 	return out, nil
 }
 
-// GPSBatch keeps session preparation serialized, then shares the prepared
+// ReadMetadataBatch keeps session preparation serialized, then shares the prepared
 // cookie jar across independent bounded GETs. Results preserve input order.
-func (c *CloudClient) GPSBatch(ctx context.Context, rs []model.Resource, workers int) []source.GPSReading {
-	out := make([]source.GPSReading, len(rs))
+func (c *CloudClient) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
+	out := make([]source.MetadataReading, len(rs))
 	if len(rs) == 0 {
 		return out
 	}
@@ -120,8 +120,8 @@ func (c *CloudClient) GPSBatch(ctx context.Context, rs []model.Resource, workers
 		var temp *cloudTempErr
 		if ctx.Err() == nil && apperr.Code(err) != apperr.Login && !errors.As(err, &temp) {
 			mid := len(rs) / 2
-			left := c.GPSBatch(ctx, rs[:mid], workers)
-			right := c.GPSBatch(ctx, rs[mid:], workers)
+			left := c.ReadMetadataBatch(ctx, rs[:mid], workers)
+			right := c.ReadMetadataBatch(ctx, rs[mid:], workers)
 			return append(left, right...)
 		}
 		for i := range out {

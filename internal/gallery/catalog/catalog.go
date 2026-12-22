@@ -368,7 +368,7 @@ func insertAsset(tx *sql.Tx, scanID int64, a *model.Asset) error {
 	if err != nil {
 		return err
 	}
-	if !a.EXIFPending && !a.GPSPending {
+	if !a.MetadataPending {
 		if err := saveMetadata(tx, scanID, a); err != nil {
 			return err
 		}

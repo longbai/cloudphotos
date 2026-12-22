@@ -219,8 +219,8 @@ func (o *CloudClient) Previews(ctx context.Context, rs []model.Resource, large b
 	return out, nil
 }
 
-func (o *CloudClient) GPSBatch(ctx context.Context, rs []model.Resource, workers int) []source.GPSReading {
-	out := make([]source.GPSReading, len(rs))
+func (o *CloudClient) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
+	out := make([]source.MetadataReading, len(rs))
 	jobs := make(chan int, len(rs))
 	for i := range rs {
 		jobs <- i
@@ -241,10 +241,10 @@ func (o *CloudClient) GPSBatch(ctx context.Context, rs []model.Resource, workers
 	return out
 }
 
-func (o *CloudClient) metadata(ctx context.Context, r model.Resource) (x source.GPSReading) {
+func (o *CloudClient) metadata(ctx context.Context, r model.Resource) (x source.MetadataReading) {
 	ref, err := o.ref(r)
 	if err != nil {
-		return source.GPSReading{Err: err}
+		return source.MetadataReading{Err: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -252,11 +252,11 @@ func (o *CloudClient) metadata(ctx context.Context, r model.Resource) (x source.
 	if r.Size <= 0 {
 		prefix, r.Size, err = o.ReadRange(ctx, ref, 0, source.MetadataWindow)
 		if err != nil {
-			return source.GPSReading{Err: err}
+			return source.MetadataReading{Err: err}
 		}
 		if r.Size <= 0 {
 			if ref.Media == 3 || len(prefix) == 0 {
-				return source.GPSReading{Err: errors.New("unknown OPPO media size")}
+				return source.MetadataReading{Err: errors.New("unknown OPPO media size")}
 			}
 			r.Size = int64(len(prefix))
 		}

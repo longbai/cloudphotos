@@ -122,8 +122,7 @@ func (c *Catalog) LoadAddress(address string) (*Snapshot, error) {
 		}
 		a.Missing = missing != 0
 		if cloud && !a.Missing {
-			a.EXIFPending = a.Type == model.TypePhoto && !checked
-			a.GPSPending = !checked && (a.Latitude == nil || a.Longitude == nil)
+			a.MetadataPending = !checked
 			if checked {
 				snap.Caps.Location = true
 				snap.Caps.Places = true

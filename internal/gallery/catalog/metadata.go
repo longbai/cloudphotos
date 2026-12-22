@@ -47,7 +47,7 @@ func applyMetadata(a *model.Asset, p mediaMetadata) {
 }
 
 // Save coordinates, addresses and camera fields atomically.
-func (c *Catalog) saveGPS(scan int64, a *model.Asset, book *gps2city.Book) error {
+func (c *Catalog) saveReading(scan int64, a *model.Asset, book *gps2city.Book) error {
 	tx, err := c.DB.Begin()
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func (c *Catalog) saveGPS(scan int64, a *model.Asset, book *gps2city.Book) error
 		return err
 	}
 	if n, _ := result.RowsAffected(); n != 1 {
-		return fmt.Errorf("catalog changed during GPS scan")
+		return fmt.Errorf("catalog changed during metadata indexing")
 	}
 	if book != nil && source.ValidGPS(a.Latitude, a.Longitude) {
 		p, err := storeAddress(tx, book, *a.Latitude, *a.Longitude)
@@ -73,59 +73,45 @@ func (c *Catalog) saveGPS(scan int64, a *model.Asset, book *gps2city.Book) error
 	return tx.Commit()
 }
 
-type GPSResult struct {
+type MetadataResult struct {
 	Checked   int `json:"checked"`
 	Located   int `json:"located"`
 	Addressed int `json:"addressed"`
 	Failed    int `json:"failed"`
 }
 
-const gpsBatchSize = 48
+const metadataBatchSize = 48
 
-func (c *Catalog) FillGPS(ctx context.Context, src source.MetadataSource, workers int, progress func(int, int)) (GPSResult, error) {
-	return c.FillGPSWithBook(ctx, src, workers, progress, nil, "", "", false)
-}
-func (c *Catalog) FillGPSWithBook(ctx context.Context, src source.MetadataSource, workers int, progress func(int, int), book *gps2city.Book, from, before string, onlyMovies bool) (GPSResult, error) {
-	var res GPSResult
+func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, workers int, progress func(int, int), book *gps2city.Book) (MetadataResult, error) {
+	var res MetadataResult
 	snap, err := c.LoadAddress("")
 	if err != nil {
 		return res, err
 	}
 	if snap == nil {
-		return res, apperr.Usagef("run scan before filling GPS")
+		return res, apperr.Usagef("missing catalog snapshot")
 	}
 	// Group identical content before network work. Only this goroutine writes SQLite.
 	var pending [][]*model.Asset
 	groups := map[string]int{}
-	save := func(a *model.Asset, p mediaMetadata, hit bool) error {
-		had := source.ValidGPS(a.Latitude, a.Longitude)
-		oldPlaces := len(a.Places)
-		applyMetadata(a, p)
+	count := func(a *model.Asset) {
 		if source.ValidGPS(a.Latitude, a.Longitude) {
 			res.Located++
-		}
-		if !hit || (!had && a.Latitude != nil) || oldPlaces != len(a.Places) {
-			if err := c.saveGPS(snap.Scan.ID, a, book); err != nil {
-				return err
-			}
 		}
 		if len(a.Places) > 0 || a.AddressZH != "" || a.AddressEN != "" {
 			res.Addressed++
 		}
-		return nil
 	}
 	for i := range snap.Assets {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
 		a := &snap.Assets[i]
-		if a.Missing || a.Primary() == nil || (onlyMovies && a.Type != model.TypeVideo) || a.TakenLocal < from || (before != "" && a.TakenLocal >= before) {
+		if a.Missing || a.Primary() == nil {
 			continue
 		}
-		if !a.EXIFPending && !a.GPSPending {
-			if err := save(a, mediaMetadata{}, true); err != nil {
-				return res, err
-			}
+		if !a.MetadataPending {
+			count(a)
 			continue
 		}
 		key := metadataKey(a)
@@ -143,16 +129,16 @@ func (c *Catalog) FillGPSWithBook(ctx context.Context, src source.MetadataSource
 	if progress != nil {
 		progress(0, len(pending))
 	}
-	for start := 0; start < len(pending); start += gpsBatchSize {
+	for start := 0; start < len(pending); start += metadataBatchSize {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		batch := pending[start:min(start+gpsBatchSize, len(pending))]
+		batch := pending[start:min(start+metadataBatchSize, len(pending))]
 		rs := make([]model.Resource, len(batch))
 		for i, group := range batch {
 			rs[i] = *group[0].Primary()
 		}
-		readings := src.GPSBatch(ctx, rs, workers)
+		readings := src.ReadMetadataBatch(ctx, rs, workers)
 		for i, x := range readings {
 			if x.Err != nil {
 				if ctx.Err() != nil {
@@ -167,14 +153,16 @@ func (c *Catalog) FillGPSWithBook(ctx context.Context, src source.MetadataSource
 				res.Failed++
 				consecutive++
 				if consecutive >= 5 {
-					return res, apperr.New(apperr.Partial, "GPS paused after five consecutive failures: %v", x.Err)
+					return res, apperr.New(apperr.Partial, "metadata indexing paused after five consecutive failures: %v", x.Err)
 				}
 				continue
 			}
 			consecutive = 0
 			res.Checked++
 			for _, a := range batch[i] {
-				if err := save(a, mediaMetadata{lat: x.Lat, lon: x.Lon, exif: x.EXIF}, false); err != nil {
+				applyMetadata(a, mediaMetadata{lat: x.Lat, lon: x.Lon, exif: x.EXIF})
+				count(a)
+				if err := c.saveReading(snap.Scan.ID, a, book); err != nil {
 					return res, err
 				}
 			}
@@ -184,7 +172,7 @@ func (c *Catalog) FillGPSWithBook(ctx context.Context, src source.MetadataSource
 		}
 	}
 	if first != nil {
-		return res, apperr.New(apperr.Partial, "%d GPS reads failed, resume with scan --gps-only: %v", res.Failed, first)
+		return res, apperr.New(apperr.Partial, "%d metadata reads failed: %v", res.Failed, first)
 	}
 	return res, nil
 }

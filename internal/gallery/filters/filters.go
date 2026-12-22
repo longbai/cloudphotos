@@ -364,7 +364,7 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 		}
 		wantLoc := o.Location
 		preds = append(preds, func(a *model.Asset) bool {
-			if a.GPSPending {
+			if a.LocationUnknown() {
 				unknown["GPS"]++
 				return false
 			}
@@ -380,7 +380,7 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 			return nil, err
 		}
 		preds = append(preds, func(a *model.Asset) bool {
-			if a.GPSPending {
+			if a.LocationUnknown() {
 				unknown["GPS"]++
 				return false
 			}
