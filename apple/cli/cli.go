@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/dustin/go-humanize"
@@ -71,6 +72,7 @@ func Run(args []string, out, log io.Writer) error {
 	f.SetOutput(log)
 	f.StringVarP(&o.library, "library", "l", "", "Photos library bundle or Photos.sqlite")
 	f.StringArrayVar(&o.Label, "label", nil, "Photos classification label")
+	f.StringVar(&o.Address, "address", "", "exact place or country from the Photos search index")
 	f.StringArrayVar(&o.Place, "place", nil, "place name substring from the search index")
 	f.BoolVar(&o.Search, "search-info", false, "read optional search index for labels and places")
 	f.StringArrayVar(&o.Album, "album", nil, "regular album name")
@@ -139,6 +141,12 @@ func Run(args []string, out, log io.Writer) error {
 	version := f.Bool("version", false, "show version")
 	if err := f.Parse(args); err != nil {
 		return err
+	}
+	if f.Changed("address") {
+		o.Address = strings.TrimSpace(o.Address)
+		if o.Address == "" {
+			return errors.New("--address cannot be empty")
+		}
 	}
 	if *version {
 		_, err := fmt.Fprintln(out, "cloudphotos 0.3.0")
@@ -371,7 +379,7 @@ By default hidden and trashed assets are excluded. Filters combine with AND.
 	}
 	if thumbs {
 		bridge.Database = path
-		return thumbnails(root, path, o, *offset, *large, *localOnly, bridge.Preview, out)
+		return thumbnails(root, path, o, *offset, *large, *localOnly, photoKitPreview(&bridge), out)
 	}
 	if cmd == "export" {
 		bridge.Database = path

@@ -255,3 +255,7 @@ OSXPHOTOS_TESTS=/absolute/path/to/osxphotos/tests go test ./apple/cli -run TestU
 已核对四个版本的图库读取、上游样本的编辑版导出及 ExifTool 写入。macOS 自动化读取使用模拟应用测试，PhotoKit 做无权限请求的编译与启动检查。Finder 标签、扩展属性和文件书签在 macOS 临时文件中做写入与读回测试。用 `go test -run "^$" -bench BenchmarkLookupUUID ./photos` 可对 1 万条合成记录执行 UUID 查询基准测试。未用个人图库实测 iCloud 下载。Apple 私有表结构和应用接口可能随版本变化。
 
 本项目独立实现常用工作流。命令参数、导出数据库与 JSON 格式不保证和上游兼容。上游专用 Python 对象、模板语法、旧版图库、特殊媒体及所有参数组合尚未逐项实现等价兼容。
+
+## 地点查询
+
+`cloudphotos apple query --address 合肥 --only-photos --json` 精确匹配系统图库索引的地名或国家。按子串查找时改用 `--place`。Apple 不需要下载地名库。

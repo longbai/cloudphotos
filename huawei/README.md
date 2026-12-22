@@ -4,24 +4,21 @@
 
 核心功能包括浏览相册、组合筛选、查看元数据、查找重复照片、预览路径模板、增量导出与离线校验。人物、地点、标签和动态照片等功能按数据源能力开放。
 
-## 本地整理
+## 只读查询
 
-已有索引可以直接离线搜索、编辑和比较。所有命令共用一套参数。见[功能对照与使用示例](docs/features.md)。
+读取前自动检查云端版本，补齐新增项目和未完成的元数据。刷新失败时提示并使用已有索引。所有命令共用一套参数。
 
 ```sh
 cloudphotos huawei albums -s
 cloudphotos huawei query --place 杭州 --only-photos --count
 cloudphotos huawei query --near 30.259,120.139 --radius-km 2 --limit 10 --details
-cloudphotos huawei edit --favorite --add-album 精选 --add-keyword 收藏
-cloudphotos huawei add-locations --window 5m
 cloudphotos huawei export ~/Pictures/Huawei --favorite --export-by-date --dry-run
 ```
 
-`edit`、`timewarp`、`add-locations` 和 `sync` 默认预览，传入 `--apply` 才会写入当前 Profile 的本地 SQLite。批量操作前请检查选中数量。没有筛选条件时范围为全部在库项目。修改不写回华为云或原文件。JSON、XMP 旁车和详细报表可能包含拍摄坐标。
 
 ## 扫码登录
 
-纯 Go 实现，无需安装浏览器。2026-12-20 已通过真实账号扫码登录和两次独立进程的远程会话校验。详见[扫码授权记录与验证范围](docs/qr-login.md)。
+纯 Go 实现，无需安装浏览器。2026-12-20 已通过真实账号扫码登录和两次独立进程的远程会话校验。
 
 在项目根目录构建并运行：
 
@@ -40,13 +37,12 @@ cloudphotos huawei auth status --verify
 
 ## 本地存储
 
-默认目录为 `$HOME/.cloudphotos/huawei/`。用 `--config-dir` 可覆盖该目录。额外的 Profile 使用 `profiles/<名称>/` 隔离会话、图库和预览，共用厂商地址库。
+默认目录为 `$HOME/.cloudphotos/huawei/`。用 `--config-dir` 可覆盖该目录。额外的 Profile 使用 `profiles/<名称>/` 隔离会话、图库和预览，共用地名库。
 
 | 路径 | 内容 |
 |---|---|
 | `session.json` | Cookie 和 CSRFToken，权限 0600 |
-| `catalog.sqlite` | 图库索引、GPS 和中英文地址 |
-| `addresses.sqlite` | 地名库 |
+| `catalog.sqlite` | 图库索引、照片 EXIF、GPS 和中英文地址 |
 | `thumbnail/` | 缩略图和视频封面 |
 | `cache/large/` | 大图预览 |
 | `cache/` | GeoNames 下载包、临时二维码和预览写入临时文件 |
@@ -55,9 +51,9 @@ cloudphotos huawei auth status --verify
 
 ## 用法
 
-登录成功后自动同步照片与视频清单，再分段读取文件中的 GPS，写入本地 SQLite。再次登录会检查图库变化，并按文件摘要复用定位结果。首次扫描可能耗时数小时、产生数 GiB 流量，可以按 Ctrl+C 暂停。用 `auth login --skip-gps` 只同步清单，或用 `auth login --skip-scan` 只登录。
+登录成功后自动同步照片与视频清单，再分段读取照片 EXIF 和视频 GPS，写入本地 SQLite。再次登录会检查图库变化，并按文件摘要复用元数据。首次扫描可能耗时数小时、产生数 GiB 流量，可以按 Ctrl+C 暂停。用 `auth login --skip-scan` 只登录。
 
-索引建立后可离线浏览相册和筛选照片。导出前建议先加 `--dry-run` 预览。详见[图库读取、分页与原图校验](docs/gallery.md)。以下命令假设可执行文件已在 PATH 中。
+导出前建议先加 `--dry-run` 预览。以下命令假设可执行文件已在 PATH 中。
 
 ```sh
 cloudphotos huawei auth login
@@ -72,9 +68,7 @@ cloudphotos huawei export ~/Pictures/Huawei --album '相机' --year 2025 --sidec
 cloudphotos huawei verify ~/Pictures/Huawei
 ```
 
-视频定位的字段、读取顺序及原文件抽查结果见[视频 GPS 来源](docs/gallery.md#视频-gps-来源)。
-
-GPS 中断时可执行 `cloudphotos huawei scan --gps-only` 续扫。中国省市区县按内置边界离线匹配。全球城市和国家使用 [gps2city](https://github.com/longbai/cloudphotos/tree/main/gps2city) 共享地名库。
+中国省市区县按内置边界离线匹配。全球城市和国家使用 [gps2city](https://github.com/longbai/cloudphotos/tree/main/gps2city) 共享地名库。
 
 ## 先看缩略图，再按 ID 看大图
 
@@ -86,13 +80,13 @@ cloudphotos huawei some --address Chumphon --only-photos --newest-first --limit 
 cloudphotos huawei thumb --large --id "$ID" --json
 ```
 
-`some` 和 `thumbnail` 都是 `thumb` 的别名。每页默认 12 项，最多 100 项。用 `items[].path` 查看 JPEG，视频只显示封面。大图需要指定 ID，可重复传入 `--id`。两档预览均不会下载原件。
+`some` 和 `thumbnail` 都是 `thumb` 的别名。每页默认 12 项，最多 100 项。用 `items[].path` 查看 JPEG，视频只显示封面。大图需要指定 ID，可重复传入 `--id`。预览使用缩略图或大图。自动检查图库更新时可能分段读取原件的元数据。
 
-整页命中缓存时可离线查看。缺图时程序会验证已有会话并下载缺少的预览。若缺少会话或验证确认失效，运行 `auth login --skip-scan` 后重试。退出登录会保留本地索引和 Profile 下的 `thumbnail/` 和 `cache/large/` 缓存。
+使用 `thumb --local-only` 可离线查看缓存。缺图时程序会验证已有会话并下载缺少的预览。若缺少会话或验证确认失效，运行 `auth login --skip-scan` 后重试。退出登录会保留本地索引和 Profile 下的 `thumbnail/` 和 `cache/large/` 缓存。
 
 ## 按城市和国家查找
 
-首次云端 GPS 扫描会自动初始化。已有图库可直接执行 `address init`，无需重新登录。初始化优先复用现有库，新建时使用指定的本地文件或`cache/cities15000.zip`，缺少缓存才下载 [GeoNames 全球城市包](https://download.geonames.org/export/dump/)。指定本地文件时可用 `address init /path/to/cities15000.zip` 或 `auth login --address-file /path/to/cities15000.zip`。
+首次云端元数据读取、地名查坐标、坐标反查或按地名查半径时会自动初始化地名库。普通地点查询直接读取图库索引。已有图库可直接执行 `address init`，无需重新登录。初始化优先复用现有库，新建时使用指定的本地文件或 `~/.cloudphotos/cache/cities15000.zip`，缺少缓存才下载 [GeoNames 全球城市包](https://download.geonames.org/export/dump/)。指定本地文件时可用 `address init /path/to/cities15000.zip` 或 `auth login --address-file /path/to/cities15000.zip`。
 
 ```bash
 cloudphotos huawei address init
@@ -107,9 +101,9 @@ cloudphotos huawei address import /path/to/places.csv
 cloudphotos huawei address refresh --profile other
 ```
 
-`--address` 精确查图库索引中的城市、国家或自定义地点。加 `--radius-km` 时先把名称或别名解析为坐标，再按球面距离筛选。同名点可用 `address lookup` 查看，再选 `--near 纬度,经度`。`--place` 保留已有地名子串匹配。全球城市按 25 公里内最近的居民点估算，边境、郊区和海岛可能误判或无匹配。中文别名不完整，英文栏可能为当地名称转写。参见[数据与索引说明](docs/gallery.md)。
+`--address` 精确查图库索引中的城市、国家或自定义地点。加 `--radius-km` 时先把名称或别名解析为坐标，再按球面距离筛选。同名点可用 `address lookup` 查看，再选 `--near 纬度,经度`。`--place` 保留已有地名子串匹配。全球城市按 25 公里内最近的居民点估算，边境、郊区和海岛可能误判或无匹配。中文别名不完整，英文栏可能为当地名称转写。
 
-华为默认使用 `~/.cloudphotos/huawei/addresses.sqlite`。不同程序可设置同一个 `GPS2CITY_DB`。华为图库也可用 `--address-db` 或 `HUAWEIPHOTOS_ADDRESS_DB` 指定路径。显式使用 `--config-dir` 时默认在该目录隔离地址库。导入后自动更新当前 profile，其他 profile 可运行 `address refresh` 或等待下次 GPS 扫描。
+地名库固定为 `~/.cloudphotos/addresses.sqlite`，与图库的 `--config-dir` 和 `--profile` 无关。导入后自动更新当前 profile，其他 profile 可运行 `address refresh` 或等待下次图库更新。
 
 只要照片主原件时，用 `--only-photos --original-only`。保留原始格式和字节，跳过编辑版、实况视频和 RAW 附件。原件质量无法确认时报告失败。导出目录仍保留本地校验清单。
 
@@ -117,7 +111,7 @@ cloudphotos huawei address refresh --profile other
 cloudphotos huawei export ~/Pictures/Hefei/Huawei --place 合肥 --place Hefei --only-photos --original-only
 ```
 
-以后重复执行 `scan` 和同一条 `export --update` 即可。前者刷新本地索引，后者根据该目录的导出记录补齐文件。查询和校验可以离线运行。
+以后重复执行同一条 `export --update` 即可检查云端更新并补齐文件。校验可以离线运行。
 
 已有官网下载的 ZIP 或手机拷出的目录时，可独立建库，无需登录：
 
@@ -128,17 +122,34 @@ cloudphotos huawei --profile offline info
 cloudphotos huawei --profile offline export ~/Pictures/HuaweiOffline --update
 ```
 
-设计借鉴 [osxphotos](https://github.com/RhetTbull/osxphotos) 的查询、路径模板和增量导出。云端访问只读。跨库同步只影响本地元数据。
+设计借鉴 [osxphotos](https://github.com/RhetTbull/osxphotos) 的查询、路径模板和增量导出。云端访问只读。
 
 [项目仓库](https://github.com/longbai/cloudphotos/tree/main/huawei)
 
 
-## GPS 并发设置
+## 元数据读取并发设置
 
-`auth login` 和 `scan` 默认使用 2 路并发读取 GPS。可用环境变量设置默认值，命令行参数优先。取值为 1 到 12 的整数，1 使用逐文件模式。设置在启动命令时生效。中断后可从 SQLite 里记录的进度续扫。
+`auth login` 和 `scan` 默认使用 2 路并发读取元数据。可用环境变量设置默认值，命令行参数优先。取值为 1 到 12 的整数，1 使用逐文件模式。设置在启动命令时生效。中断后可从 SQLite 里记录的进度续扫。
 
 ```sh
-export HUAWEIPHOTOS_GPS_WORKERS=2
+export HUAWEIPHOTOS_METADATA_WORKERS=2
 cloudphotos huawei auth login
-cloudphotos huawei scan --gps-only --gps-workers 2
+cloudphotos huawei scan --metadata-workers 2
 ```
+
+## 相机和镜头
+
+同一版本的元数据成功读取一次即完成。没有 GPS、相机或镜头信息时对应字段为空，不触发重读。用 `cloudphotos huawei info --json` 查看 `with_camera`、`with_lens` 和 `metadata_pending`。
+
+`cloudphotos huawei query --only-photos --details --json` 可查看经纬度、地址和拍摄参数。EXIF 字段直接写入本库 `assets` 表，缺失值为 SQL NULL。地名与经纬度有索引，EXIF 列按需筛选。下面的 SQL 只查询当前快照。
+
+```sql
+SELECT name, camera_model, lens_model, focal_length_mm, focal_length_35mm,
+       digital_zoom_ratio, aperture, exposure_seconds, iso
+FROM assets
+WHERE scan_id = (SELECT value FROM meta WHERE key = 'active_scan')
+  AND type = 'photo' AND missing = 0 AND aperture <= 2.0
+ORDER BY taken_local DESC;
+```
+
+`digital_zoom_ratio` 取自 EXIF 数码变焦标签，不能用来推断光学镜头倍率。焦距单位为毫米，曝光时间单位为秒。

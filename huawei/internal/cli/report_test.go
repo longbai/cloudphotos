@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/cli"
+	gallery "github.com/longbai/cloudphotos/internal/gallery/cli"
 )
 
 func TestNativeReports(t *testing.T) {
@@ -50,7 +51,7 @@ func TestNativeReports(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	root := cli.NewRoot(&cli.App{Out: &out, Err: &out})
+	root := cli.NewRoot(&cli.App{App: gallery.App{Out: &out, Err: &out}})
 	root.SetIn(strings.NewReader("# test\nasset-C\n"))
 	root.SetArgs([]string{"uuid", "--config-dir", cfg, "--uuid-from-file", "-"})
 	if err := root.Execute(); err != nil || out.String() != "asset-C\n" {

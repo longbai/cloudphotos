@@ -7,13 +7,13 @@ import (
 	"time"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/catalog"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
 	"github.com/longbai/cloudphotos/huawei/internal/source"
+	"github.com/longbai/cloudphotos/internal/gallery/catalog"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/storage"
 )
 
-func TestLiveGPSBatch(t *testing.T) {
+func TestLiveReadMetadataBatch(t *testing.T) {
 	cfg, err := storage.Huawei.Dir()
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestLiveGPSBatch(t *testing.T) {
 	var as []*model.Asset
 	for i := 24; i < len(snap.Assets); i++ {
 		a := &snap.Assets[i]
-		if !a.Missing && !a.GPSPending && a.Primary() != nil {
+		if !a.Missing && !a.MetadataPending && a.Primary() != nil {
 			rs = append(rs, *a.Primary())
 			as = append(as, a)
 			if len(rs) == 48 {
@@ -48,7 +48,7 @@ func TestLiveGPSBatch(t *testing.T) {
 		t.Skip("need previously checked files")
 	}
 	start := time.Now()
-	results := cloud.GPSBatch(t.Context(), rs, 2)
+	results := cloud.ReadMetadataBatch(t.Context(), rs, 2)
 	n := 0
 	for i, r := range results {
 		if r.Err != nil {

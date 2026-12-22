@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 )
 
 // ErrSessionExpired distinguishes a rejected credential from transport or

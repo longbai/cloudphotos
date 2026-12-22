@@ -37,7 +37,7 @@ func main() {
 }
 ```
 
-- `DefaultPath` 读取 `GPS2CITY_DB`，默认使用 `os.UserConfigDir()/gps2city/addresses.sqlite`。可向 API 显式传入其他路径。
+- `DefaultPath` 统一返回 `~/.cloudphotos/addresses.sqlite`。
 - `Initialize` 优先复用已有库。新建时优先导入指定文件，否则先找库旁的 `cities15000.zip`，缺失时从 GeoNames 下载并缓存。指定文件有误时返回错误。
 - `ImportFile` 增量导入 GeoNames ZIP 或 CSV。`ImportCSV` 支持任意 io.Reader。导入按国家代码、中英文名称和坐标去重，重复记录更新半径与别名。无效记录导致整次回滚。仅使用专用数据库。
 - 每次扫描打开一个 `Book`，复用只读快照，结束后关闭。更新前先关闭读者，更新后重新打开。调用方可保存 `Book.Revision`，版本变化时刷新私有缓存。共享库只保存地名点、别名和空间索引。

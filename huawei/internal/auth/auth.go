@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/storage"
 )
 

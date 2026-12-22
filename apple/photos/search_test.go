@@ -48,6 +48,10 @@ func TestSearch(t *testing.T) {
 				t.Fatal(err)
 			}
 			terms := index["01000000-0000-0000-0200-000000000000"]
+			a := Asset{Terms: terms}
+			if !(Filter{Address: "australia"}).matches(a) || (Filter{Address: "Austr"}).matches(a) || !(Filter{Place: []string{"Austr"}}).matches(a) {
+				t.Fatal("wrong address matching")
+			}
 			if !slices.Equal(terms.Labels, []string{"Tree"}) || terms.Country != "Australia" {
 				t.Fatal(terms)
 			}

@@ -74,7 +74,7 @@ func isFullCleanupRun(f photos.Filter, o Options) bool {
 	if f.Limit != 0 || f.Edited || f.Live || f.HasLocation || f.MinSize != 0 || f.MaxSize != 0 ||
 		f.Title != "" || f.Description != "" || f.Members != nil ||
 		len(f.Album) > 0 || len(f.Keyword) > 0 || len(f.Person) > 0 || len(f.UUID) > 0 ||
-		len(f.Label) > 0 || len(f.Place) > 0 ||
+		f.Address != "" || len(f.Label) > 0 || len(f.Place) > 0 ||
 		f.Filename != "" || f.From != "" || f.To != "" ||
 		f.Favorite || f.Photos || f.Movies || f.Hidden || f.Missing {
 		return false

@@ -35,3 +35,15 @@ go.work.sum
 
 /cloudphotos
 /dist/
+
+# Private OPPO profiles, including --config-dir inside the working tree
+oppo-session.json
+.oppo-session-*
+oppo-browser/
+
+# Local gallery data and exports
+.cloudphotos/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+session.json

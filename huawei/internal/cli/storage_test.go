@@ -6,8 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/longbai/cloudphotos/gps2city"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/catalog"
+	"github.com/longbai/cloudphotos/internal/gallery/catalog"
 	"github.com/longbai/cloudphotos/internal/storage"
 )
 
@@ -15,9 +16,10 @@ func TestProviderLayout(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("GPS2CITY_DB", "")
+
 	app := App{}
-	dir, err := app.configDir()
+	NewRoot(&app)
+	dir, err := app.ConfigPath()
 	if err != nil || dir != filepath.Join(home, ".cloudphotos", "huawei") {
 		t.Fatal(dir, err)
 	}
@@ -25,7 +27,7 @@ func TestProviderLayout(t *testing.T) {
 	if err != nil || other != filepath.Join(home, ".cloudphotos", "baidu") {
 		t.Fatal(other, err)
 	}
-	if db, err := app.addressPath(); err != nil || db != filepath.Join(dir, "addresses.sqlite") {
+	if db, err := gps2city.DefaultPath(); err != nil || db != filepath.Join(home, ".cloudphotos", "addresses.sqlite") {
 		t.Fatal(db, err)
 	}
 	for _, profile := range []string{"default", "second"} {

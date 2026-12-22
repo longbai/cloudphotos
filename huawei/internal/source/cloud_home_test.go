@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 )
 
 type portalTransport func(*http.Request) *http.Response

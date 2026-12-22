@@ -14,8 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/longbai/cloudphotos/huawei/internal/apperr"
 	"github.com/longbai/cloudphotos/huawei/internal/cli"
+	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	gallery "github.com/longbai/cloudphotos/internal/gallery/cli"
 )
 
 type handlerTransport struct{ h http.Handler }
@@ -30,14 +31,18 @@ func (t handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func runCLIWithHTTP(t *testing.T, cfgDir string, client *http.Client, args ...string) (string, string, int, error) {
 	t.Helper()
+	if cfgDir != "" {
+		t.Setenv("HOME", cfgDir)
+		t.Setenv("USERPROFILE", cfgDir)
+	}
 	var out, errBuf bytes.Buffer
-	app := &cli.App{Out: &out, Err: &errBuf, HTTPClient: client}
+	app := &cli.App{App: gallery.App{Out: &out, Err: &errBuf}, HTTPClient: client}
 	if client != nil {
 		file := filepath.Join(cfgDir, "test-addresses.csv")
 		if _, err := os.Stat(file); os.IsNotExist(err) {
 			writeFile(t, file, []byte("name_zh,name_en,lat,lon\n西湖,West Lake,30.259,120.139\n"))
 		}
-		t.Setenv("HUAWEIPHOTOS_ADDRESS_FILE", file)
+		app.AddressFile = file
 	}
 	cmd := cli.NewRoot(app)
 	cmd.SetArgs(append([]string{"--config-dir", cfgDir}, args...))
@@ -204,8 +209,8 @@ func TestCloudPrivateAPIEndToEndAndOSXPhotosParity(t *testing.T) {
 	if _, _, code, err := runCLIWithHTTP(t, cfg, client, "scan"); code != 0 {
 		t.Fatalf("cloud scan failed (code %d): %v", code, err)
 	}
-	if dlCalls.Load() != 2 {
-		t.Fatalf("want one probe with one 429 retry and no repeated reads, got %d calls", dlCalls.Load())
+	if dlCalls.Load() != 3 {
+		t.Fatalf("want two photo probes with one 429 retry and no repeated reads, got %d calls", dlCalls.Load())
 	}
 
 	// 4. osxphotos facet commands & location/place/person queries

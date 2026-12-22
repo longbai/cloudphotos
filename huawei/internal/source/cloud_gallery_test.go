@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
-	"github.com/longbai/cloudphotos/huawei/internal/model"
+	"github.com/longbai/cloudphotos/internal/gallery/model"
 )
 
 func TestGalleryPageBoundaries(t *testing.T) {

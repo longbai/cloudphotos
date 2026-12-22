@@ -4,4 +4,4 @@ session.json
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
-.huaweiphotos/
+.cloudphotos/
