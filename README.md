@@ -38,21 +38,39 @@ cloudphotos query --providers apple,huawei,oppo --address 合肥 --only-photos -
 
 华为和 OPPO 共用下载和校验逻辑。使用 `cloudphotos-index.json` 描述离线来源，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
 
-## 华为和 OPPO 多账号
+## 云账号与本地目录
 
-华为和 OPPO 都支持 `--profile`。只有一个账号时可省略，默认使用 `default`。同一厂商有第二个账号时，可以给它起个本地名称，例如 `work`。首次登录时用第二个账号扫码，之后查询、预览和导出都带上同一个名称。省略参数会回到默认账号。
+`--profile` 选择当前云厂商下的一套本地配置，包括登录会话、图库索引和预览缓存。省略参数等同于 `--profile default`。`default` 是本地配置名，实际账号取决于你登录时使用的账号。切换到其他配置后，下次省略参数仍会使用 `default`。
+
+同一厂商的不同账号请分别指定配置名。下面用 `work` 登录第二个账号并统计在合肥拍摄的照片。将 `V` 设为使用的云厂商命令名，查询、预览和导出时沿用登录时的配置名。
 
 ```sh
-# 用第二个 OPPO 账号登录，统计在合肥拍摄的照片
-cloudphotos oppo --profile work auth login
-cloudphotos oppo --profile work query --address 合肥 --only-photos --count
-
-# 华为账号需要单独登录
-cloudphotos huawei --profile work auth login
-cloudphotos huawei --profile work query --address 合肥 --only-photos --count
+V=oppo
+cloudphotos "$V" --profile work auth login
+cloudphotos "$V" --profile work query --address 合肥 --only-photos --count
 ```
 
-两个 `work` 的登录凭证、图库索引和预览缓存分别位于 `~/.cloudphotos/oppo/profiles/work/` 和 `~/.cloudphotos/huawei/profiles/work/`。地名库仍然共用。
+默认存储结构如下。目录按需创建，登录文件名和浏览器目录由各厂商决定。
+
+```text
+~/.cloudphotos/
+├── addresses.sqlite          共享地名库
+├── cache/
+│   └── cities15000.zip       地名数据下载缓存
+└── <厂商>/                   每个厂商独立，根目录存放 default 配置
+    ├── <会话文件>
+    ├── catalog.sqlite        图库索引
+    ├── thumbnail/            缩略图
+    ├── cache/large/          大图预览
+    └── profiles/
+        └── work/             额外配置
+            ├── <会话文件>
+            ├── catalog.sqlite
+            ├── thumbnail/
+            └── cache/large/
+```
+
+不同厂商下同名的配置彼此独立。系统照片库用 `--library` 指定路径，原件导出到命令指定的目标目录。
 
 ## 查询、选片和原件导出
 

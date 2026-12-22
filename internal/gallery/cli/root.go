@@ -52,7 +52,7 @@ func NewRoot(app *App) *cobra.Command {
 	cmd.RunE = func(c *cobra.Command, args []string) error { return c.Help() }
 	pf := cmd.PersistentFlags()
 	pf.StringVar(&app.AddressFile, "address-file", app.AddressFile, "Local GeoNames ZIP or CSV for first initialization")
-	pf.StringVar(&app.Profile, "profile", "default", "Profile name")
+	pf.StringVar(&app.Profile, "profile", "default", "Local profile for this provider (session, catalog and preview cache)")
 	pf.StringVar(&app.ConfigDir, "config-dir", "", "Override configuration directory")
 	pf.StringVar(&app.Format, "format", "text", "Output format: text, json, jsonl, csv")
 	pf.BoolVar(&app.JSONFlag, "json", false, "Shorthand for --format json")
@@ -118,7 +118,7 @@ func (a *App) openCatalog(create bool) (*catalog.Catalog, error) {
 	}
 	c, err := catalog.Open(dir, a.Profile, create)
 	if errors.Is(err, catalog.ErrNoProfile) {
-		return nil, apperr.New(apperr.Runtime, "profile %q has not been scanned yet; run 'cloudphotos %s scan' first", a.Profile, a.Provider)
+		return nil, apperr.New(apperr.Runtime, "profile %q has not been scanned yet; run 'cloudphotos %s --profile %s scan' first", a.Profile, a.Provider, a.Profile)
 	}
 	return c, err
 }
@@ -155,7 +155,7 @@ func (a *App) loadSnapshot(cmd *cobra.Command) (*catalog.Catalog, *catalog.Bindi
 	}
 	if snap == nil {
 		c.Close()
-		return nil, nil, nil, apperr.New(apperr.Runtime, "profile %q has no completed scan snapshot yet; run 'cloudphotos %s scan' first", a.Profile, a.Provider)
+		return nil, nil, nil, apperr.New(apperr.Runtime, "profile %q has no completed scan snapshot yet; run 'cloudphotos %s --profile %s scan' first", a.Profile, a.Provider, a.Profile)
 	}
 	return c, b, snap, nil
 }
