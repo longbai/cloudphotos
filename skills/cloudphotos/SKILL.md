@@ -1,61 +1,94 @@
 ---
 name: cloudphotos
-description: 通过 cloudphotos 查询小米云相册、百度网盘相机相册、OPPO 云相册、华为云图库、Apple 照片和 iCloud 照片。适用于按地点、日期、相册查找照片和视频，用缩略图选片、查看大图、下载原件、导出和校验备份，以及华为扫码登录、元数据读取和本地索引查询。仅在用户要操作或查询图库时使用。
+description: Query, preview, download originals, and verify backups across Xiaomi Cloud Photos, Baidu Netdisk camera backups, OPPO Cloud Photos, Huawei Cloud Gallery, and Apple Photos / iCloud Photos via cloudphotos. Use only when the user asks to inspect, search, preview, or export photo libraries.
 ---
 
-# 云相册
+# cloudphotos
 
-使用一个 CLI，厂商紧跟在命令名后。以下示例用技能目录里的脚本定位程序，每次新建 shell 时设置变量。也可直接运行 PATH 中的 `cloudphotos`。
+## Mandatory Command Execution Rules (Applies to Every Command and Provider)
 
-```sh
-CP="${CODEX_HOME:-$HOME/.codex}/skills/cloudphotos/scripts/run"
-"$CP" apple list --json
-"$CP" baidu list --json
-"$CP" huawei list --json
-"$CP" oppo list --json
-"$CP" xiaomi list --json
-```
+- **Never chain or pipe commands**: Never join any commands (`apple`, `baidu`, `huawei`, `oppo`, `xiaomi`, top-level `query`, build commands, or helper checks) with pipes (`|`), `&&`, `||`, `;`, command substitutions, or multi-line batch scripts. Never pipe `cloudphotos` output directly into `jq`, `grep`, `head`, `xargs`, or other tools, because piping hides non-zero exit codes and stderr diagnostics and makes failures impossible to debug.
+- **Run strictly one command at a time and confirm OK before the next**: Execute **one** single command per shell invocation. Wait for it to finish, verify that its exit code is `0`, and inspect stdout and stderr (refresh warnings, `failed`, `missing`, and per-item `error` fields) to confirm it succeeded before running the next command. Stop immediately and troubleshoot if any step returns a non-zero exit code or error.
+- **Invoke the binary path directly without temporary shell variables**: Run `cloudphotos` directly when it is on `PATH`; otherwise invoke `"${CODEX_HOME:-$HOME/.codex}/skills/cloudphotos/scripts/run"` directly as the executable path of a single command. Never chain `CP=... && "$CP" ...`. Examples below write `cloudphotos` for that executable.
 
-- 按用户指定的厂商和上下文选择 `apple`、`baidu`、`huawei`、`oppo` 或 `xiaomi`。仅列出需要确认的图库。多端都查时分别执行，结果保留厂商与 ID，分目录导出。不要假定同名文件属于同一张照片。
-- 脚本优先用 `CLOUDPHOTOS_BIN`，再用仓库根目录的二进制和 PATH。缺少程序且有源码时，在仓库根目录运行 `go build -o cloudphotos ./cmd/cloudphotos`。
-- 所有厂商永久只读。查询自动检查来源更新，位置仅取自来源，缺失时保留为空。不要向外部服务发送私人图片、定位、授权信息或下载链接。
-- 云账号使用 `--profile` 选择本地配置。省略时使用 `default`，实际账号由该配置的登录会话决定。登录、查询、预览和导出全程保持 `--profile`、`--config-dir` 一致。
-- 小米使用 `"$CP" xiaomi auth login`。让用户用小米手机扫描终端二维码并确认，登录后自动建立索引。不要转发二维码或会话。
-- 百度仅支持网盘根目录下 `来自: 设备名/DCIM/Camera` 的相机相册，支持全角冒号。需要登录时用 `"$CP" baidu auth login`，让用户用百度网盘 App 扫描终端中的官网二维码。仅在需要网页验证时使用 `--browser`。不要将二维码或会话复制到对话或日志。
-- 华为登录、扫描、地点反查、离线导入、续传和查重见 [华为操作](references/huawei.md)。已有索引时直接查，不要主动扫码或重复扫描。
+## Libraries, Permissions, and Sign-In
 
-- OPPO 先查已有索引。首次使用在 macOS 或 Linux 执行 `"$CP" oppo auth login`，用 OPPO 手机扫描本机终端最新的二维码并确认，再在同一 Chrome 窗口完成相册授权。不要把二维码发到聊天或日志。仅手动登录时使用 `auth login --browser`。登录后关闭 Chrome 并自动扫描，后续用 `scan` 刷新。会话检查、扫描、预览和下载均由 Go 直接完成。保护本地 `session.json`，不要输出内容。只读网页当前数据源，优先使用列表坐标。不要索要密码、验证码或 Cookie。
-
-- 百度、华为、OPPO 和小米的云端索引都支持照片 EXIF。用 `query --only-photos --details --json` 查看相机、镜头和地址，`info --json` 查看 metadata_pending。元数据读取成功后，缺失字段留空，不再补扫。
-
-- 各家图库独立。单查用 `"$CP" oppo query --address 合肥 --only-photos --json`，根据用户指定的图库替换厂商。多家并查用 `"$CP" query --providers huawei,oppo --address 合肥 --count --json`，结果按厂商分组。Apple 使用系统地点索引，百度、华为、OPPO 和小米共用 `~/.cloudphotos/addresses.sqlite` 地名库。
-
-## 查询和选片
+Select `apple`, `baidu`, `huawei`, `oppo`, or `xiaomi` based on the user's request and context. Run only the single listing command needed for the target library:
 
 ```sh
-V=apple  # 或 baidu、huawei、oppo、xiaomi
-"$CP" "$V" info --json
-"$CP" "$V" query --place 合肥 --only-photos --count --json
-"$CP" "$V" query --place 合肥 --from 2025-01-01 --before 2026-01-01 --limit 12 --json
-"$CP" "$V" thumb --place 合肥 --only-photos --limit 12 --offset 0 --json
-"$CP" "$V" thumb --large --id "$ID" --json
+cloudphotos apple list --json
 ```
 
-- 仅需统计或元数据时停在 query。读取 `count` 和 `items[].id/name/type`，统计总量去掉 limit。相册用 `--album`，日期下界包含当天，`--before` 不含当天。地名受索引完整性影响，必要时查 `places --json` 或使用其他语言的地名。
-- 按画面选片用 `thumb`（别名 `some` 和 `thumbnail`）。默认 12 项，最多 100 项。只读缓存加 `--local-only`。打开成功的 `items[].path` 核对画面，再按 ID 取大图。检查 `failed` 和每项 `error`，有部分失败时仍处理成功项。按 offset + count 翻页，达到 total 或没有新项时停止。视频预览只代表封面。
-- Apple 多库时加 `--library "$LIB"`。优先直接读取图库已有 JPEG，勿改动返回的文件。缺图时查独立缓存，再通过 PhotoKit 请求显示图并缓存为 PNG。流量由系统决定。百度、华为、OPPO 和小米预览直接获取服务端图片。预览不能当原件。
-- 如果 macOS 拒绝访问，区分当前进程与已授权终端。可在用户已授权的终端运行 `cloudphotos apple preflight --photokit`，分别检查数据库、当前图库与 PhotoKit。不要反复触发授权或默认为空图库。
+- When querying multiple libraries, run one command per provider sequentially (confirming each step OK before running the next), preserve the provider name and asset IDs, and export each provider into a separate directory. Never assume identical filenames refer to the same photo.
+- The wrapper script checks `CLOUDPHOTOS_BIN`, then `./cloudphotos` in the repository root, then `PATH`. If the binary is missing and source code is present, run `go build -o cloudphotos ./cmd/cloudphotos` from the repository root as its own standalone step and confirm it succeeds first.
+- All providers are permanently read-only. Reads automatically check for upstream changes; coordinates come only from the source library or original media and remain empty when absent. Never send private photos, GPS coordinates, credentials, or signed download URLs to external services.
+- Use `--profile` to select a provider-local profile (`default` when omitted; the bound account is determined by that profile's saved session). Keep `--profile` and `--config-dir` consistent across sign-in, query, preview, and export.
+- **Apple (macOS permissions and new terminal requirement)**: Under macOS **System Settings -> Privacy & Security**, the terminal or host app running the command must be granted **Full Disk Access** (required to read `Photos.sqlite` and local library files; missing access fails with `operation not permitted`) and **Photos** access (required for PhotoKit previews, `--download-missing` iCloud downloads, and smart/shared albums; missing access fails with `Photos access denied`), plus **Automation -> Photos** when reading current Photos.app selections or revealing items. **After enabling permissions in System Settings, the user must completely quit the terminal app and open a brand-new terminal window before running commands**—existing terminal sessions and unauthorized background agent host processes retain their old TCC context and will continue to fail.
+- **Xiaomi**: Run `cloudphotos xiaomi auth login` as a single command in the user's visible terminal, ask the user to scan the terminal QR code with a Xiaomi phone and confirm, and let indexing run automatically. Never copy or forward QR codes or sessions.
+- **Baidu**: Supports only `来自: <device>/DCIM/Camera` (and full-width colon `来自：<device>/DCIM/Camera`) under the Baidu Netdisk root. Run `cloudphotos baidu auth login` as a single command for terminal QR sign-in with the Baidu Netdisk app; pass `--browser` only when extra web verification is required. Never copy QR codes or sessions into chat or logs.
+- **Huawei**: Query existing local indexes directly without re-scanning or prompting for login. When no session exists or verification confirms expiry, run `cloudphotos huawei auth login` in the user's visible terminal and ask the user to scan via Huawei phone **Settings -> Huawei ID -> Scan**. Never ask for raw cookies or expose QR codes, sessions, or signed links.
+- **OPPO**: Query existing indexes first. For initial or expired sign-in on macOS or Linux, run `cloudphotos oppo auth login`, ask the user to scan the latest terminal QR code with an OPPO phone and confirm, and complete album authorization in the dedicated Chrome window (use `auth login --browser` only for manual sign-in). Chrome closes automatically once authorized, and subsequent refreshes, previews, and downloads run purely in Go. Never output `session.json` or ask for passwords, verification codes, or cookies.
+- Baidu, Huawei, OPPO, and Xiaomi index photo EXIF columns (`query --only-photos --details --json` shows camera, lens, and address; `info --json` shows `metadata_pending`). Once a file version's metadata read succeeds, empty optional fields are not re-probed.
+- Libraries are isolated. Query one library with `cloudphotos oppo query --address Beijing --only-photos --json` (substituting the requested provider), or query multiple default libraries in parallel with `cloudphotos query --providers huawei,oppo --address Beijing --count --json`. Apple uses its native Photos place index; Baidu, Huawei, OPPO, and Xiaomi share `~/.cloudphotos/addresses.sqlite`.
 
-## 下载与验证
+## Querying and Selecting Photos (Run One Step at a Time)
 
-仅按用户要求导出。先核对 ID、目标路径、筛选范围，大批量先加 `--dry-run`。以下导出命令按厂商选一条，ID 来自对应查询。
+Replace `<provider>` with `apple`, `baidu`, `huawei`, `oppo`, or `xiaomi`, running only the steps needed and confirming each command OK before the next:
+
+1. Check library counts and `metadata_pending`:
 
 ```sh
-"$CP" apple export "$DEST" --id "$ID" --original-only --download-missing --exportdb --json
-"$CP" baidu export "$DEST" --id "$ID" --original-only --json
-"$CP" huawei export "$DEST" --id "$ID" --original-only --json
-"$CP" oppo export "$DEST" --id "$ID" --original-only --json
-"$CP" "$V" verify "$DEST" --json
+cloudphotos <provider> info --json
 ```
 
-`--original-only` 仅导出主原件。要备份实况视频、RAW 附件和编辑版时去掉该参数。Apple 的 `--download-missing` 在 macOS 上用 PhotoKit 补取原件，`--exportdb` 建立校验清单。百度、华为、OPPO 和小米云端导出自动请求原件并登记清单。检查 summary 的 written、skipped、failed 和 Apple 的 missing。不要把缺失项当作成功，不自动转码。
+2. Count total matches first (without `--limit`) and confirm exit code `0`:
+
+```sh
+cloudphotos <provider> query --place Beijing --only-photos --count --json
+```
+
+3. Fetch a page of matching metadata and inspect `items[].id`, `name`, and `type`:
+
+```sh
+cloudphotos <provider> query --place Beijing --from 2025-01-01 --before 2026-01-01 --limit 12 --json
+```
+
+4. When visual selection is needed, fetch one page of thumbnails, check `failed` and per-item `error`, and view valid `items[].path` files:
+
+```sh
+cloudphotos <provider> thumb --place Beijing --only-photos --limit 12 --offset 0 --json
+```
+
+5. Fetch a larger preview for a chosen `ID`:
+
+```sh
+cloudphotos <provider> thumb --large --id "$ID" --json
+```
+
+- Stop at `query` when counts or metadata are sufficient. Filter albums with `--album`; `--from` is inclusive and `--before` is exclusive. Place matching depends on indexed names—run `places --json` separately or try alternate language names when needed.
+- `thumb` (aliases `some` and `thumbnail`) defaults to 12 items (max 100); add `--local-only` to avoid network requests. Page forward one command at a time using `offset + count` until reaching `total` or empty results. Video previews show only the poster frame and previews are never originals.
+- For Apple with multiple libraries, pass `--library "$LIB"`. If macOS denies access, distinguish the current agent process from an authorized terminal: after granting permissions and **quitting and opening a new authorized terminal**, run `cloudphotos apple preflight --photokit` as a single command to verify `database_readable`, `active`, and `photokit_ready`. Never repeatedly trigger permission prompts in an unauthorized session or treat permission errors as an empty library.
+
+## Exporting and Verifying (Run One Step at a Time)
+
+Export only when requested by the user. Verify target `ID`s, destination path, and filters first, and never combine dry-run, export, and verification into a single shell command:
+
+1. Run a standalone `--dry-run` first for large selections or unconfirmed paths and check `summary.plan`:
+
+```sh
+cloudphotos <provider> export "$DEST" --id "$ID" --original-only --dry-run --json
+```
+
+2. After confirming the dry-run output OK, run the single export command for the target provider (add `--download-missing --exportdb` on `apple` when needed; `baidu`, `huawei`, `oppo`, and `xiaomi` use `cloudphotos <provider> export "$DEST" --id "$ID" --original-only --json`):
+
+```sh
+cloudphotos apple export "$DEST" --id "$ID" --original-only --download-missing --exportdb --json
+```
+
+3. After confirming `summary.written`, `skipped`, `failed` (and `missing` on Apple), run verification as its own command:
+
+```sh
+cloudphotos <provider> verify "$DEST" --json
+```
+
+`--original-only` exports only the unmodified primary original; omit it when backing up paired Live Photo videos, RAW companions, and edited renders. Never treat missing items as successful exports and do not transcode files automatically.

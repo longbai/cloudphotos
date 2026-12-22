@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,6 +24,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestLoginAndStatus(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	path := filepath.Join(home, ".cloudphotos", "xiaomi", "profiles", "work", "session.json")
 	user := "123"
 	approved := true
@@ -86,7 +88,7 @@ func TestLoginAndStatus(t *testing.T) {
 	run("status", apperr.Login)
 	run("login", 0)
 	st, err := os.Stat(path)
-	if err != nil || st.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0600) {
 		t.Fatal("invalid session permissions")
 	}
 	run("status", 0)

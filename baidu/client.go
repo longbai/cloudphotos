@@ -69,7 +69,7 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, byteRan
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("百度网盘网络请求失败")
+		return nil, errors.New("Baidu Netdisk network request failed")
 	}
 	if resp.StatusCode == 401 || resp.Request.URL.Hostname() == "passport.baidu.com" {
 		resp.Body.Close()
@@ -96,16 +96,16 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, byteRan
 		if resp.StatusCode == http.StatusForbidden && detail.Code == 31326 {
 			if _, raw, ok := strings.Cut(detail.Message, "hitcode:"); ok {
 				if hit, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32); err == nil {
-					return nil, fmt.Errorf("百度网盘拒绝访问 (HTTP 403, code 31326, hitcode %d)", hit)
+					return nil, fmt.Errorf("Baidu Netdisk access denied (HTTP 403, code 31326, hitcode %d)", hit)
 				}
 			}
 		}
-		return nil, fmt.Errorf("百度网盘 HTTP %d (code %d)", resp.StatusCode, detail.Code)
+		return nil, fmt.Errorf("Baidu Netdisk HTTP %d (code %d)", resp.StatusCode, detail.Code)
 	}
 	return resp, nil
 }
 
-var errNotFound = errors.New("百度网盘目录不存在")
+var errNotFound = errors.New("Baidu Netdisk directory not found")
 
 func (c *Client) api(ctx context.Context, method string, q url.Values, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
@@ -135,7 +135,7 @@ func (c *Client) api(ctx context.Context, method string, q url.Values, out any) 
 	case -9:
 		return errNotFound
 	default:
-		return fmt.Errorf("百度网盘 %s 错误 %d", method, *status.Code)
+		return fmt.Errorf("Baidu Netdisk %s error %d", method, *status.Code)
 	}
 	if json.Unmarshal(data, out) != nil {
 		return errors.New("invalid Baidu response fields")
@@ -228,7 +228,7 @@ func (c *Client) ListAlbums(ctx context.Context) ([]model.Album, error) {
 		}
 	}
 	if len(albums) == 0 {
-		return nil, errors.New("百度网盘根目录下没有找到 来自: 设备名/DCIM/Camera 相册")
+		return nil, errors.New("no camera backup albums found under the Baidu Netdisk root (expected DCIM/Camera under a device backup folder)")
 	}
 	return albums, nil
 }

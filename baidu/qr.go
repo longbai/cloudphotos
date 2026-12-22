@@ -43,7 +43,7 @@ func newPassportLogin(transport http.RoundTripper) *passportLogin {
 func (p *passportLogin) get(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, passport+endpoint+"?"+params.Encode(), nil)
 	if err != nil {
-		return nil, errors.New("无效的百度登录请求")
+		return nil, errors.New("invalid Baidu sign-in request")
 	}
 	req.Header.Set("Referer", home)
 	req.Header.Set("User-Agent", userAgent)
@@ -52,15 +52,15 @@ func (p *passportLogin) get(ctx context.Context, endpoint string, params url.Val
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("百度登录请求失败")
+		return nil, errors.New("Baidu sign-in request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("百度登录请求失败 (HTTP %d)", resp.StatusCode)
+		return nil, fmt.Errorf("Baidu sign-in request failed (HTTP %d)", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, errors.New("读取百度登录响应失败")
+		return nil, errors.New("failed to read Baidu sign-in response")
 	}
 	return data, nil
 }
@@ -75,7 +75,7 @@ func (p *passportLogin) channel(ctx context.Context, path string, params url.Val
 		return err
 	}
 	if json.Unmarshal(data, dst) != nil {
-		return errors.New("无法解析百度扫码响应")
+		return errors.New("invalid Baidu QR sign-in response")
 	}
 	return nil
 }
@@ -90,11 +90,11 @@ func (p *passportLogin) show(ctx context.Context, out io.Writer) (string, error)
 		return "", err
 	}
 	if meta.Errno != 0 || meta.Sign == "" {
-		return "", fmt.Errorf("获取网盘二维码失败 (errno=%d)", meta.Errno)
+		return "", fmt.Errorf("failed to obtain Baidu Netdisk QR code (errno=%d)", meta.Errno)
 	}
 	img, err := url.Parse("https://" + strings.TrimPrefix(strings.TrimPrefix(meta.ImgURL, "https:"), "//"))
 	if err != nil || img.Host != "passport.baidu.com" || img.User != nil || img.Path != "/v2/api/qrcode" || img.Query().Get("sign") != meta.Sign {
-		return "", errors.New("网盘二维码地址无效")
+		return "", errors.New("invalid Baidu Netdisk QR code URL")
 	}
 	data, err := p.get(ctx, img.Path, img.Query())
 	if err != nil {
@@ -104,12 +104,12 @@ func (p *passportLogin) show(ctx context.Context, out io.Writer) (string, error)
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintln(out, "请用百度网盘 App 扫描下方二维码，并在手机上确认。")
+	fmt.Fprintln(out, "Scan the QR code below with the Baidu Netdisk app and confirm on your phone:")
 	return meta.Sign, qr.RenderQR(out, code)
 }
 
 func decodeQR(data []byte) (string, error) {
-	invalid := errors.New("无法识别百度网盘二维码")
+	invalid := errors.New("unable to decode Baidu Netdisk QR code")
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width != cfg.Height || cfg.Width > 1024 {
 		return "", invalid
@@ -139,14 +139,14 @@ func (p *passportLogin) poll(ctx context.Context, sign string) (ticket string, s
 		return "", false, err
 	}
 	if reply.Errno == nil {
-		return "", false, errors.New("缺少网盘扫码状态")
+		return "", false, errors.New("missing Baidu Netdisk QR status")
 	}
 	switch *reply.Errno {
 	case 1:
 		return "", false, nil
 	case 0:
 	default:
-		return "", false, fmt.Errorf("扫码通道不可用，请重新登录 (errno=%d)", *reply.Errno)
+		return "", false, fmt.Errorf("QR sign-in channel unavailable; retry login (errno=%d)", *reply.Errno)
 	}
 	return confirmation(reply.Channel)
 }
@@ -169,10 +169,10 @@ func confirmation(raw json.RawMessage) (string, bool, error) {
 		case 1:
 			return "", true, nil
 		case 2:
-			return "", false, errors.New("已在手机上取消登录")
+			return "", false, errors.New("sign-in canceled on phone")
 		}
 	}
-	return "", false, errors.New("二维码无效或已过期，请重新登录")
+	return "", false, errors.New("QR code invalid or expired; retry login")
 }
 
 func (p *passportLogin) login(ctx context.Context, log io.Writer) (session, error) {
@@ -193,11 +193,11 @@ func (p *passportLogin) login(ctx context.Context, log io.Writer) (session, erro
 			return p.finish(ctx, ticket)
 		}
 		if scanned && !prompted {
-			fmt.Fprintln(log, "已扫码，请在手机上确认登录。")
+			fmt.Fprintln(log, "QR code scanned. Confirm sign-in on your phone...")
 			prompted = true
 		}
 		if !prompted && !time.Now().Before(refreshAt) {
-			fmt.Fprintln(log, "二维码已更新，请扫描下方新码。")
+			fmt.Fprintln(log, "QR code expired, refreshed. Please scan the new QR code below:")
 			sign, err = p.show(ctx, log)
 			if err != nil {
 				return session{}, err
@@ -231,7 +231,7 @@ func (p *passportLogin) finish(ctx context.Context, ticket string) (session, err
 		}
 	}
 	if s.Cookies["BDUSS"] == "" && s.Cookies["BDUSS_BFESS"] == "" {
-		return session{}, errors.New("网盘未完成授权，请用 auth login --browser 完成网页验证")
+		return session{}, errors.New("Baidu Netdisk authorization incomplete; run 'auth login --browser' to finish web verification")
 	}
 	return s, nil
 }

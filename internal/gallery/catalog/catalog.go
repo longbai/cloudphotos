@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
@@ -123,7 +124,15 @@ func Open(configDir, profile string, create bool) (*Catalog, error) {
 			return nil, err
 		}
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(p)}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return nil, err
+	}
+	slash := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	u := url.URL{Scheme: "file", Path: slash}
 	db, err := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, err

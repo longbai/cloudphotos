@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -44,7 +45,7 @@ func TestProviderLayout(t *testing.T) {
 			want = filepath.Join(dir, "profiles", profile)
 		}
 		for _, file := range []string{"catalog.sqlite", "session.json"} {
-			if info, err := os.Stat(filepath.Join(want, file)); err != nil || info.Mode().Perm() != 0600 {
+			if info, err := os.Stat(filepath.Join(want, file)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 				t.Fatal("missing or insecure", file, err)
 			}
 		}

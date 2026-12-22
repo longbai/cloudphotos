@@ -22,7 +22,7 @@ import (
 func command(out, log io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple, Baidu, Huawei, OPPO and Xiaomi photos",
-		Example:      "  cloudphotos apple query --place 北京 --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place 北京 --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only --download-missing",
+		Example:      "  cloudphotos apple query --place Beijing --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place Beijing --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only --download-missing",
 		SilenceUsage: true, SilenceErrors: true,
 	}
 	root.SetOut(out)

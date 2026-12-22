@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/longbai/cloudphotos/internal/gallery/manifest"
@@ -9,7 +10,11 @@ import (
 
 func TestOpenEscapesSpecialPathCharacters(t *testing.T) {
 	base := t.TempDir()
-	dest := filepath.Join(base, "Photos #2?%20export")
+	name := "Photos #2?%20export"
+	if runtime.GOOS == "windows" {
+		name = "Photos #2&%20export"
+	}
+	dest := filepath.Join(base, name)
 
 	m, err := manifest.Open(dest, true, false)
 	if err != nil {

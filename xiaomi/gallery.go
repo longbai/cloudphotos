@@ -49,17 +49,17 @@ func (g *gallery) api(ctx context.Context, endpoint string, params url.Values, d
 		return err
 	}
 	if res.Code == nil {
-		return errors.New("小米云相册响应缺少状态")
+		return errors.New("Xiaomi Cloud gallery response missing status")
 	}
 	switch *res.Code {
 	case 0:
 	case 401, 40101:
-		return apperr.New(apperr.Login, "小米云会话过期，请重新扫码登录")
+		return apperr.New(apperr.Login, "Xiaomi Cloud session expired; run 'xiaomi auth login' again")
 	default:
-		return fmt.Errorf("小米云相册 %s 请求失败 (code %d)", endpoint, *res.Code)
+		return fmt.Errorf("Xiaomi Cloud gallery %s failed (code %d)", endpoint, *res.Code)
 	}
 	if json.Unmarshal(res.Data, dst) != nil {
-		return fmt.Errorf("小米云相册 %s 响应格式异常", endpoint)
+		return fmt.Errorf("invalid Xiaomi Cloud gallery %s response", endpoint)
 	}
 	return nil
 }
@@ -81,7 +81,7 @@ func (g *gallery) ListAlbums(ctx context.Context) ([]model.Album, error) {
 		return nil, err
 	}
 	if data.Albums == nil {
-		return nil, errors.New("小米云相册列表不完整")
+		return nil, errors.New("incomplete Xiaomi Cloud album list")
 	}
 	g.current, g.page = 0, 0
 	g.resources = make(map[string]model.Resource)
@@ -90,11 +90,11 @@ func (g *gallery) ListAlbums(ctx context.Context) ([]model.Album, error) {
 	for _, v := range data.Albums {
 		id := v.AlbumID.String()
 		if !validID(id) || seen[id] {
-			return nil, errors.New("无效或重复的小米相册 ID")
+			return nil, errors.New("invalid or duplicate Xiaomi album ID")
 		}
 		seen[id] = true
 		if v.Name == "" {
-			v.Name = "相册 " + id
+			v.Name = "Album " + id
 		}
 		g.albums = append(g.albums, model.Album{ID: id, Name: v.Name, Count: v.TotalImageCount})
 	}
@@ -130,7 +130,7 @@ func (g *gallery) list(ctx context.Context, album string, page int) (mediaPage, 
 		return data, err
 	}
 	if data.IsLastPage == nil || data.Galleries == nil || len(data.Galleries) == 0 && !*data.IsLastPage {
-		return data, errors.New("小米云相册分页不完整")
+		return data, errors.New("incomplete Xiaomi Cloud gallery page")
 	}
 	return data, nil
 }

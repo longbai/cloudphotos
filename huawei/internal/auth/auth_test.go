@@ -3,6 +3,7 @@ package auth
 import (
 	"image/png"
 	"os"
+	"runtime"
 	"testing"
 	"unicode/utf8"
 )
@@ -18,7 +19,7 @@ func TestPrivateQRPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || info.Mode().Perm()&0077 != 0 {
+	if info, err := f.Stat(); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
 		t.Fatal("QR file is not private")
 	}
 	if _, err := png.Decode(f); err != nil {

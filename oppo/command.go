@@ -43,10 +43,10 @@ func (a *App) connect(ctx context.Context, dir string, interactive bool) (cli.Co
 				return Open(ctx, dir)
 			}
 			if !a.browserLogin {
-				fmt.Fprintln(a.Err, "请先扫终端二维码，再在 Chrome 窗口完成相册授权。")
+				fmt.Fprintln(a.Err, "Scan the terminal QR code first, then finish Photos authorization in the Chrome window.")
 			}
 			return Login(ctx, dir, a.browserLogin, func(content string) error {
-				fmt.Fprintln(a.Err, "请用 OPPO 手机扫码，并在手机上确认登录")
+				fmt.Fprintln(a.Err, "Scan the QR code below with your OPPO phone and confirm sign-in:")
 				return qr.RenderQR(a.Err, content)
 			})
 		}

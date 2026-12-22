@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -145,7 +146,7 @@ func TestCameraWorkflow(t *testing.T) {
 	}
 	file := filepath.Join(cfg, "profiles", "test", "session.json")
 	st, err := os.Stat(file)
-	if err != nil || st.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0600) {
 		t.Fatal("session permissions")
 	}
 	run(true, "auth", "status")

@@ -78,7 +78,7 @@ func start(ctx context.Context, dir string, interactive bool, url string, qr *qr
 		if qr != nil {
 			if !qr.scannedAt.IsZero() && !qr.checked && time.Since(qr.scannedAt) > 10*time.Second {
 				qr.checked = true
-				fmt.Fprintln(os.Stderr, "OPPO 正在检查网页相册访问权限…")
+				fmt.Fprintln(os.Stderr, "OPPO: checking web gallery access...")
 				// Keep the login tab alive for any additional confirmation.
 				var probe struct{ TargetID string }
 				if e := b.Call(ctx, "Target.createTarget", map[string]any{"url": gallery, "background": true}, &probe); e == nil {

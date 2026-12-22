@@ -150,7 +150,9 @@ func TestSeparateCatalogs(t *testing.T) {
 }
 
 func TestReadOnlyCommands(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, provider := range []string{"apple", "baidu", "huawei", "oppo", "xiaomi"} {
 		for _, op := range []string{"edit", "batch-edit", "timewarp", "add-locations", "sync", "create-album", "delete-album", "add-album"} {
 			var out, log bytes.Buffer
