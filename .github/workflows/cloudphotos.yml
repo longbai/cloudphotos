@@ -10,7 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        # Hosted macOS arm64 jobs have repeatedly expired in the queue.
+        os: [macos-26-intel, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +22,12 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -cover ./...
+      - name: Build for Apple silicon
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: arm64
+        run: go build -o "$RUNNER_TEMP/cloudphotos-arm64" ./cmd/cloudphotos
       - shell: bash
         env:
           CGO_ENABLED: "0"
@@ -29,6 +36,7 @@ jobs:
           go build -o cloudphotos.exe ./cmd/cloudphotos
           ./cloudphotos.exe version
           ./cloudphotos.exe apple --help
+          if [ "$RUNNER_OS" = "macOS" ]; then ./cloudphotos.exe apple2 --help; fi
           ./cloudphotos.exe baidu --help
           ./cloudphotos.exe huawei --help
           ./cloudphotos.exe oppo --help

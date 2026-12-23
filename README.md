@@ -1,6 +1,6 @@
 # cloudphotos
 
-用一个命令查询、预览和导出 [Apple 照片与 iCloud](apple/README.md)、[百度网盘相机相册](baidu/README.md)、[华为云图库](huawei/README.md)、[OPPO 云相册](oppo/README.md) 和 [小米云相册](xiaomi/README.md)。命令格式为 `cloudphotos <apple|baidu|huawei|oppo|xiaomi> <操作> [参数]`。各厂商均不回写云端图库。
+用一个命令查询、预览和导出 [iCloud 网页照片库](apple/README.md)、[macOS 原生 Apple 照片](apple2/README.md)、[百度网盘相机相册](baidu/README.md)、[华为云图库](huawei/README.md)、[OPPO 云相册](oppo/README.md) 和 [小米云相册](xiaomi/README.md)。命令格式为 `cloudphotos <apple|apple2|baidu|huawei|oppo|xiaomi> <操作> [参数]`（`apple2` 仅在 macOS 可用，Linux/Windows 仅提供纯 Go 跨平台的 `apple`）。各厂商均不回写云端图库。
 
 ## 构建与安装
 
@@ -13,6 +13,7 @@ ln -s "$PWD/cloudphotos" "$HOME/.local/bin/cloudphotos"
 export PATH="$HOME/.local/bin:$PATH"
 cloudphotos --help
 cloudphotos apple --help
+cloudphotos apple2 --help  # 仅 macOS
 cloudphotos baidu --help
 cloudphotos huawei --help
 cloudphotos oppo --help
@@ -23,13 +24,13 @@ cloudphotos xiaomi --help
 
 各端只读取相册、照片和元数据。拍摄坐标取自图库或原件的元数据。已有坐标可反查地名，缺失坐标保留为空。程序不获取设备的实时位置，也不根据相邻照片推算位置。
 
-查询、预览和导出前自动检查一次图库。华为先核对版本和数量，百度、OPPO 和小米分页核对清单。新增和变更的文件会补读元数据，未完成的读取会重试。Apple 每次打开系统照片库，iCloud 更新进度由系统管理。无需手动同步。
+查询、预览和导出前自动检查一次图库。华为先核对版本和数量，Apple（iCloud 网页）、百度、OPPO 和小米分页核对清单。新增和变更的文件会补读元数据，未完成的读取会重试。Apple2（仅 macOS）每次打开系统照片库，iCloud 更新进度由系统管理。无需手动同步。
 
 云端刷新失败时会在标准错误提示，并在有可用索引时继续读取。账号不匹配时停止。仅查看缓存用 `thumb --local-only`。离线目录和 ZIP 通过 `scan` 重新建索引。
 
 ## 图库隔离和并发查询
 
-Apple 读取系统 Photos 图库和原生地点索引。百度、华为、OPPO 和小米 各自读取 `~/.cloudphotos/<厂商>/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
+Apple2（仅 macOS）读取系统 Photos 图库和原生地点索引。Apple（iCloud 网页）、百度、华为、OPPO 和小米 各自读取 `~/.cloudphotos/<厂商>/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
 
 ```sh
 cloudphotos oppo query --address 北京 --only-photos --count --json
@@ -90,7 +91,7 @@ cloudphotos "$V" thumb --large --id "$ID" --json
 cloudphotos "$V" export "$DEST" --id "$ID" --original-only --dry-run --json
 ```
 
-`ID` 来自该厂商查询返回的 `items[].id`，`DEST` 为独立的本地导出目录。常用参数包括可重复的 `--id` 或 `--uuid`、`--uuid-from-file`、`--album`、`--place`、`--only-photos`、`--only-movies`、`--favorite`、`--newest-first` 和 `--limit`。日期含 `--from` 当天，不含 `--before` 当天。`uuid` 每行打印一个匹配 ID，Apple 当前选中项用 `uuid --selected`。
+`ID` 来自该厂商查询返回的 `items[].id`，`DEST` 为独立的本地导出目录。常用参数包括可重复的 `--id` 或 `--uuid`、`--uuid-from-file`、`--album`、`--place`、`--only-photos`、`--only-movies`、`--favorite`、`--newest-first` 和 `--limit`。日期含 `--from` 当天，不含 `--before` 当天。`uuid` 每行打印一个匹配 ID，Apple2（macOS 原生）当前选中项用 `uuid --selected`。
 
 | 操作 | 共同 JSON 字段 |
 | --- | --- |
@@ -98,19 +99,24 @@ cloudphotos "$V" export "$DEST" --id "$ID" --original-only --dry-run --json
 | `list`、`albums`、`places`、`keywords`、`persons`、`labels` | `count`、`items`，列表内容随来源而异 |
 | `query` | `count`、`items[].id/name/type/taken_local`，`--count` 只统计 |
 | `thumb`（别名 `some`、`thumbnail`） | `total`、`offset`、`count`、`failed`、`items[].id/path/cached/error` |
-| `export DEST` | `dest`、`summary.plan`、`summary.written/skipped/failed`，Apple 另有 `summary.missing` |
+| `export DEST` | `dest`、`summary.plan`、`summary.written/skipped/failed`，Apple2 另有 `summary.missing` |
 
-缩略图优先复用缓存。`--local-only` 禁止联网补图。原件保持原格式，`--original-only` 跳过编辑版、实况配对视频和 RAW 附件。转换请在导出后用外部程序处理。以下导出命令按来源选择。
+缩略图优先复用缓存。`--local-only` 禁止联网补图。**iCloud 网页照片库（`apple`）的 `thumb` 和 `thumb --large` 都使用云端 JPEG 缩略图**，不会在本地缩放，也不会在缩略图缺失时下载原件。需要完整分辨率时，请用 `export` 导出原件。
+
+原件保持原格式，`--original-only` 跳过编辑版、实况配对视频和 RAW 附件。转换请在导出后用外部程序处理。以下导出命令按来源选择。
 
 ```sh
-cloudphotos apple export "$DEST" --id "$ID" --original-only --download-missing --exportdb --json
+cloudphotos apple export "$DEST" --id "$ID" --original-only --json
+cloudphotos apple2 export "$DEST" --id "$ID" --original-only --download-missing --exportdb --json  # 仅 macOS
 cloudphotos baidu export "$DEST" --id "$ID" --original-only --json
 cloudphotos huawei export "$DEST" --id "$ID" --original-only --json
 cloudphotos oppo export "$DEST" --id "$ID" --original-only --json
 cloudphotos "$V" verify "$DEST" --json
 ```
 
-- Apple 用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。
+- Apple（iCloud 网页）支持 macOS、Linux 与 Windows。先在 iCloud 设置中开启「通过网页访问 iCloud 数据」，再运行 `cloudphotos apple auth login`。中国大陆账号可加 `--china`。需要双重认证时，在受信任设备上允许登录，再在终端输入六位验证码。收不到通知时，可在验证码提示处输入 `sms` 请求短信。后续查询复用已保存的会话。详见[iCloud 网页照片库](apple/README.md)。
+- Apple 登录后默认建立索引。使用 `--skip-scan` 只登录，首次查询前需运行 `cloudphotos apple scan`。扫描时按需读取原件中的 EXIF，将相机、镜头、ISO、光圈、曝光时间、焦距、拍摄时间和 GPS 等信息分列写入默认配置的 `~/.cloudphotos/apple/catalog.sqlite` 的 `assets` 表。缺失字段留空。用 `cloudphotos apple query --only-photos --details --json` 查看。
+- Apple2（仅 macOS）用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。详见[macOS 原生 Apple 照片](apple2/README.md)。
 - 小米用 `cloudphotos xiaomi auth login` 在终端显示二维码，用小米手机扫码确认后自动建立索引。详见[小米云相册](xiaomi/README.md)。
 - 百度用 `cloudphotos baidu auth login` 直接在终端显示官网二维码，无需浏览器。用百度网盘 App 扫码确认。只读取网盘根目录下各设备的 `来自: 设备名/DCIM/Camera` 相册，也支持全角冒号。
 - 华为首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
