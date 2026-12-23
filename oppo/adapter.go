@@ -30,7 +30,7 @@ type webClient interface {
 type CloudClient struct {
 	webClient
 	albums    map[string][]string
-	resources map[string]model.Resource
+	resources source.Originals
 	pages     map[string]bool
 }
 
@@ -169,12 +169,8 @@ func (o *CloudClient) ListAssets(ctx context.Context, cursor string) ([]model.As
 	return out, next, nil
 }
 
-func (o *CloudClient) ListResources(_ context.Context, id string) ([]model.Resource, error) {
-	r, ok := o.resources[id]
-	if !ok {
-		return nil, source.ErrNotFound
-	}
-	return []model.Resource{r}, nil
+func (o *CloudClient) ListResources(ctx context.Context, id string) ([]model.Resource, error) {
+	return o.resources.ListResources(ctx, id)
 }
 
 func (o *CloudClient) ref(r model.Resource) (Ref, error) {
@@ -197,26 +193,20 @@ func (o *CloudClient) OpenStream(ctx context.Context, r model.Resource, offset i
 }
 
 func (o *CloudClient) Previews(ctx context.Context, rs []model.Resource, large bool) ([]cloud.Preview, error) {
-	out := make([]cloud.Preview, len(rs))
-	for i, r := range rs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	return source.PreviewBatch(ctx, rs, func(r model.Resource) ([]byte, error) {
 		ref, err := o.ref(r)
 		if err != nil {
-			out[i].Err = err
-			continue
+			return nil, err
 		}
-		p := &out[i]
-		p.Data, p.Err = o.Preview(ctx, ref, large)
-		if errors.Is(p.Err, ErrLogin) {
-			return nil, apperr.Wrap(apperr.Login, p.Err)
+		data, err := o.Preview(ctx, ref, large)
+		if errors.Is(err, ErrLogin) {
+			return nil, apperr.Wrap(apperr.Login, err)
 		}
-		if p.Err == nil {
-			p.Err = cloud.ValidateJPEG(p.Data, 32e6)
+		if err == nil {
+			err = cloud.ValidateJPEG(data, 32e6)
 		}
-	}
-	return out, nil
+		return data, err
+	})
 }
 
 func (o *CloudClient) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {

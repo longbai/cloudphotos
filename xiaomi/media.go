@@ -15,7 +15,6 @@ import (
 	"time"
 
 	media "github.com/longbai/cloudphotos/internal/cloud"
-	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
@@ -35,40 +34,8 @@ func mediaRedirect(req *http.Request, via []*http.Request) error {
 
 // Storage URLs already carry authorization. Keep the account cookie jar
 // off these requests and never expose a signed URL in an error.
-func (g *gallery) request(ctx context.Context, raw string, body url.Values, interval string) (*http.Response, error) {
-	method := http.MethodGet
-	var data io.Reader
-	if body != nil {
-		method = http.MethodPost
-		data = strings.NewReader(body.Encode())
-	}
-	req, err := http.NewRequestWithContext(ctx, method, raw, data)
-	if err != nil || !mediaHost(req.URL) {
-		return nil, errors.New("invalid Xiaomi storage address")
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	req.Header.Set("Accept-Encoding", "identity")
-	if interval != "" {
-		req.Header.Set("Range", interval)
-	}
-	res, err := g.media.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, &media.TempError{Msg: "Xiaomi Cloud file request failed"}
-	}
-	if res.StatusCode != 200 && res.StatusCode != 206 {
-		retryAfter := media.ParseRetryAfter(res.Header.Get("Retry-After"))
-		res.Body.Close()
-		if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
-			return nil, &media.TempError{Msg: fmt.Sprintf("Xiaomi Cloud file HTTP %d", res.StatusCode), RetryDelay: retryAfter}
-		}
-		return nil, fmt.Errorf("Xiaomi Cloud file HTTP %d", res.StatusCode)
-	}
-	return res, nil
+func (g *gallery) request(raw string) media.Request {
+	return media.Request{Client: g.media, Label: "Xiaomi Cloud file", URL: raw, Trusted: mediaHost, Header: http.Header{"Accept-Encoding": {"identity"}}}
 }
 
 type locator struct {
@@ -103,7 +70,7 @@ func (g *gallery) authorize(ctx context.Context, r model.Resource) (download, er
 	if err := g.api(ctx, "storage", url.Values{"id": {loc.id}}, &ticket); err != nil {
 		return link, err
 	}
-	res, err := g.request(ctx, ticket.URL, nil, "")
+	res, err := g.request(ticket.URL).Do(ctx)
 	if err != nil {
 		return link, err
 	}
@@ -118,27 +85,9 @@ func (g *gallery) authorize(ctx context.Context, r model.Resource) (download, er
 }
 
 func (g *gallery) open(ctx context.Context, d download, size, start, end int64) (io.ReadCloser, error) {
-	if start < 0 || end <= start || end > size {
-		return nil, errors.New("invalid Xiaomi byte range")
-	}
-	interval := ""
-	if start != 0 || end != size {
-		interval = fmt.Sprintf("bytes=%d-%d", start, end-1)
-	}
-	res, err := g.request(ctx, d.URL, url.Values{"meta": {d.Meta}}, interval)
-	if err != nil {
-		return nil, err
-	}
-	typ := strings.ToLower(res.Header.Get("Content-Type"))
-	valid := res.StatusCode == 200 && interval == ""
-	if res.StatusCode == 206 {
-		valid = res.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", start, end-1, size)
-	}
-	if !valid || strings.Contains(typ, "json") || strings.HasPrefix(typ, "text/") || (res.ContentLength >= 0 && res.ContentLength != end-start) {
-		res.Body.Close()
-		return nil, errors.New("Xiaomi Cloud original size or byte range mismatch")
-	}
-	return res.Body, nil
+	req := g.request(d.URL)
+	req.Form = url.Values{"meta": {d.Meta}}
+	return req.Open(ctx, size, start, end)
 }
 
 func (g *gallery) OpenStream(ctx context.Context, r model.Resource, offset int64) (io.ReadCloser, error) {
@@ -149,17 +98,13 @@ func (g *gallery) OpenStream(ctx context.Context, r model.Resource, offset int64
 		return nil, errors.New("invalid Xiaomi offset")
 	}
 	if offset == r.Size {
-		return io.NopCloser(bytes.NewReader(nil)), nil
+		return http.NoBody, nil
 	}
 	d, err := g.authorize(ctx, r)
 	if err != nil {
 		return nil, err
 	}
-	body, err := g.open(ctx, d, r.Size, offset, r.Size)
-	if err != nil {
-		return nil, err
-	}
-	return media.RetryStream{ReadCloser: body, Msg: "interrupted Xiaomi Cloud download"}, nil
+	return g.open(ctx, d, r.Size, offset, r.Size)
 }
 
 func (g *gallery) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
@@ -170,32 +115,12 @@ func (g *gallery) ReadMetadataBatch(ctx context.Context, rs []model.Resource, wo
 		if err != nil {
 			return source.MetadataReading{Err: err}
 		}
-		return source.ReadMetadata(r, func(start, n int64) ([]byte, error) {
-			b, err := g.open(ctx, d, r.Size, start, start+n)
-			if err != nil {
-				return nil, err
-			}
-			defer b.Close()
-			buf := make([]byte, n)
-			_, err = io.ReadFull(b, buf)
-			return buf, err
-		})
+		return source.ReadStreamMetadata(r, func(start, end int64) (io.ReadCloser, error) { return g.open(ctx, d, r.Size, start, end) })
 	})
 }
 
 func (g *gallery) Previews(ctx context.Context, rs []model.Resource, large bool) ([]media.Preview, error) {
-	results := make([]media.Preview, len(rs))
-	for i, r := range rs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		data, err := g.preview(ctx, r, large)
-		if apperr.Code(err) == apperr.Login {
-			return nil, err
-		}
-		results[i].Data, results[i].Err = data, err
-	}
-	return results, nil
+	return source.PreviewBatch(ctx, rs, func(r model.Resource) ([]byte, error) { return g.preview(ctx, r, large) })
 }
 
 func (g *gallery) preview(ctx context.Context, r model.Resource, large bool) ([]byte, error) {
@@ -249,10 +174,5 @@ func (g *gallery) preview(ctx context.Context, r model.Resource, large bool) ([]
 	if !item.IsURL {
 		return media.ReadJPEG(base64.NewDecoder(base64.StdEncoding, strings.NewReader(item.Data)), 16<<20, 32e6)
 	}
-	res, err := g.request(ctx, item.Data, nil, "")
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	return media.ReadJPEG(res.Body, 16<<20, 32e6)
+	return g.request(item.Data).JPEG(ctx, 16<<20)
 }

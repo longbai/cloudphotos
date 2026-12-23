@@ -149,9 +149,9 @@ func (c *Client) media(ctx context.Context, r Ref, width int, byteRange string) 
 			return nil, err
 		}
 		params := url.Values{"sign": {sign}, "bucket": {bucket}, "fileId": {r.File}, "fileName": {base64.RawURLEncoding.EncodeToString([]byte(r.Name))}}
-		path := "/albumpc/v2/getThumbnail"
+		path := thumbnailPath
 		if width == 0 {
-			path = "/albumpc/v4/download_file"
+			path = downloadPath
 			params.Set("globalUniqId", r.ID)
 			params.Set("businessType", strings.Trim(string(c.mode), "\""))
 			params.Set("deviceId", strings.Trim(string(c.device), "\""))
@@ -164,7 +164,7 @@ func (c *Client) media(ctx context.Context, r Ref, width int, byteRange string) 
 			params.Set("h", strconv.Itoa(width))
 			params.Set("r", "0")
 		}
-		resp, err := c.request(ctx, "GET", path+"?"+params.Encode(), "", nil, byteRange)
+		resp, err := c.request(ctx, path, cloud.Request{Query: params, Range: byteRange})
 		if errors.Is(err, errMediaRejected) {
 			if attempt == 0 {
 				c.invalidateMediaAuth()

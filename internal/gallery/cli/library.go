@@ -13,16 +13,19 @@ import (
 )
 
 func (a *App) otherSnapshot(cmd *cobra.Command, profile string) (*catalog.Snapshot, error) {
-	original := a.Profile
-	defer func() { a.Profile = original }()
-	a.Profile = profile
-	c, _, s, err := a.loadSnapshot(cmd)
-	if err != nil {
-		return nil, err
-	}
-	c.Close()
-	return s, nil
+	other := *a
+	other.Profile = profile
+	return other.snapshot(cmd)
 }
+
+func (a *App) snapshot(cmd *cobra.Command) (*catalog.Snapshot, error) {
+	c, _, snap, err := a.loadSnapshot(cmd)
+	if err == nil {
+		c.Close()
+	}
+	return snap, err
+}
+
 func byDigest(s *catalog.Snapshot) map[string][]*model.Asset {
 	m := map[string][]*model.Asset{}
 	for i := range s.Assets {

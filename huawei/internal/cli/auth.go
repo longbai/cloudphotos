@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -19,245 +20,35 @@ import (
 )
 
 func (a *App) cmdAuth() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "auth",
-		Short: "Manage Huawei Cloud web session credentials",
-	}
-	cmd.AddCommand(a.cmdAuthLogin(), a.cmdAuthStatus(), a.cmdAuthLogout())
-	return cmd
-}
-
-func (a *App) cmdAuthLogin() *cobra.Command {
-	var cookie, cookieFile, csrfToken, baseURL string
-	var fromStdin, useQR, qrPNG, skipScan bool
-	cmd := &cobra.Command{
-		Use:   "login",
-		Short: "Reuse the verified session or sign in to Huawei Cloud",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmtMode, err := a.OutputFormat(false)
-			if err != nil {
-				return err
-			}
-			cfgDir, err := a.ConfigPath()
-			if err != nil {
-				return err
-			}
-			if !storage.ValidProfile(a.Profile) {
-				return apperr.Usagef("invalid profile name %q", a.Profile)
-			}
-			profileDir := storage.ProfileDir(cfgDir, a.Profile)
-			rawCookie := strings.TrimSpace(cookie)
-			if cookieFile != "" {
-				b, err := os.ReadFile(cookieFile)
-				if err != nil {
-					return err
-				}
-				rawCookie = strings.TrimSpace(string(b))
-			} else if fromStdin {
-				b, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 1<<20))
-				if err != nil {
-					return err
-				}
-				rawCookie = strings.TrimSpace(string(b))
-			}
-
-			if rawCookie == "" && (cmd.Flags().Changed("cookie") || cmd.Flags().Changed("cookie-file") || fromStdin) {
-				return apperr.Usagef("empty Cookie input")
-			}
-			csrf := strings.TrimSpace(csrfToken)
-			var verified *source.CloudUser
-			var saved *auth.Session
-			if !useQR && !qrPNG && rawCookie == "" && csrf == "" {
-				stored, loadErr := auth.Load(cfgDir, a.Profile)
-				if loadErr != nil && !errors.Is(loadErr, auth.ErrNotLoggedIn) {
-					return loadErr
-				}
-				if loadErr == nil && (!cmd.Flags().Changed("base-url") || strings.TrimRight(baseURL, "/") == stored.BaseURL) {
-					client := source.NewCloud(*stored, a.HTTPClient)
-					verified, err = client.VerifySession(cmd.Context())
-					if err == nil {
-						saved = stored
-						baseURL = stored.BaseURL
-						rawCookie, csrf = client.SessionCredentials()
-						fmt.Fprintln(a.Err, "Existing Huawei Cloud session verified.")
-					} else if !errors.Is(err, source.ErrSessionExpired) {
-						return err
-					}
-				}
-			}
-			if useQR || rawCookie == "" {
-				qrClient := source.NewCloud(auth.Session{BaseURL: baseURL}, a.HTTPClient)
-				var pngPath string
-				defer func() {
-					if pngPath != "" {
-						_ = os.Remove(pngPath)
-					}
-				}()
-				for attempt := 1; ; attempt++ {
-					qs, err := qrClient.StartQRLogin(cmd.Context())
-					if err != nil {
-						return err
-					}
-					if attempt == 1 {
-						fmt.Fprintln(a.Err, "Scan this QR code with your Huawei phone (Settings -> Huawei ID -> Scan):")
-					} else {
-						fmt.Fprintf(a.Err, "QR code expired, refreshed (#%d). Please scan the new QR code:\n", attempt)
-					}
-					if qrPNG {
-						if pngPath != "" {
-							_ = os.Remove(pngPath)
-						}
-						pngPath, err = auth.TempQRPNG(filepath.Join(profileDir, "cache"), qs.QRContent)
-						if err != nil {
-							return err
-						}
-						fmt.Fprintln(a.Err, "Open QR image:", pngPath)
-					} else if err := qr.RenderQR(a.Err, qs.QRContent); err != nil {
-						return err
-					}
-					fmt.Fprintln(a.Err, "Waiting for scan (auto-refreshes on expiry, Ctrl+C to cancel)...")
-					ck, qrCSRF, err := qrClient.WaitQRLogin(cmd.Context(), qs, func(st source.QRStatus) {
-						switch st {
-						case source.QRScanned:
-							fmt.Fprintln(a.Err, "QR code scanned. Please confirm login on your phone...")
-						case source.QRConfirmed:
-							fmt.Fprintln(a.Err, "Phone confirmation received. Verifying Huawei Cloud session...")
-						}
-					})
-					if errors.Is(err, source.ErrQRExpired) {
-						continue
-					}
-					if err != nil {
-						return err
-					}
-					rawCookie = ck
-					if csrf == "" {
-						csrf = qrCSRF
-					}
-					break
-				}
-			}
-
-			sess := &auth.Session{
-				BaseURL:   baseURL,
-				Cookie:    rawCookie,
-				CSRFToken: csrf,
-			}
-			if sess.CSRFToken == "" {
-				sess.CSRFToken = auth.ExtractCSRF(sess.Cookie)
-			}
-			user := verified
-			if user == nil {
-				client := source.NewCloud(*sess, a.HTTPClient)
-				user, err = client.VerifySession(cmd.Context())
-				if err != nil {
-					return err
-				}
-				sess.Cookie, sess.CSRFToken = client.SessionCredentials()
-			}
-			sess.AccountID = user.UserID
-			sess.AccountLabel = user.AccountLabel
-
-			// Reject silent account switching if this profile is already bound.
-			c, err := catalog.Open(cfgDir, a.Profile, true)
-			if err != nil {
-				return err
-			}
-			defer c.Close()
-			b, err := c.Binding()
-			if err != nil {
-				return err
-			}
-			if b != nil {
-				if b.Kind != catalog.KindCloud {
-					return apperr.Usagef("profile %q is bound to a %s source; use another --profile for cloud", a.Profile, b.Kind)
-				}
-				acctHash := auth.AccountHash(user.UserID)
-				if len(b.Paths) != 1 || b.Paths[0] != acctHash {
-					return apperr.Usagef("profile %q is bound to a different Huawei Cloud account; use another --profile", a.Profile)
-				}
-			}
-
-			if saved != nil {
-				current, err := auth.Load(cfgDir, a.Profile)
-				if err != nil {
-					return err
-				}
-				if *current != *saved {
-					return fmt.Errorf("profile session changed during verification; retry login")
-				}
-			}
-			if err := auth.Save(cfgDir, a.Profile, sess); err != nil {
-				return err
-			}
-			var summary any
-			if !skipScan {
-				fmt.Fprintln(a.Err, "Login saved. Checking cloud photos and videos...")
-				if _, err := c.Bind(catalog.KindCloud, []string{auth.AccountHash(user.UserID)}); err != nil {
-					return err
-				}
-				cloud := source.NewCloud(*sess, a.HTTPClient)
-				defer cloud.Close()
-				defer a.persistSession(cfgDir, *sess, cloud)
-				res, err := c.SyncCloud(cmd.Context(), cloud, func(n int) { fmt.Fprintf(a.Err, "Indexed %d cloud items...\n", n) })
-				if err != nil {
-					return fmt.Errorf("login saved, gallery sync incomplete: %w", err)
-				}
-				fmt.Fprintf(a.Err, "Indexed %d items (%d added).\n", res.Assets, res.Added)
-				report := map[string]any{"assets": res.Assets, "scan_id": res.ScanID, "added": res.Added}
-				metadata, err := a.IndexMetadata(cmd, c, cloud)
-				if err != nil {
-					return err
-				}
-				report["metadata"] = metadata
-				summary = report
-			}
-			if fmtMode == "json" {
-				return a.WriteJSON(map[string]any{
-					"schema_version": model.SchemaVersion,
-					"profile":        a.Profile,
-					"logged_in":      true,
-					"scan":           summary,
-					"account":        sess.AccountLabel,
-					"base_url":       sess.BaseURL,
-					"session_file":   filepath.Join(profileDir, "session.json"),
-				})
-			}
-			fmt.Fprintf(a.Out, "Logged in profile %s as %s\n", a.Profile, sess.AccountLabel)
-			return nil
-		},
-	}
-	a.MetadataFlags(cmd)
-	f := cmd.Flags()
-	f.BoolVar(&skipScan, "skip-scan", false, "Save the login without synchronizing the library")
-	f.BoolVar(&useQR, "qr", false, "Force a fresh terminal QR login even if the stored session works")
-	f.BoolVar(&qrPNG, "qr-png", false, "Show a temporary PNG path instead of terminal blocks for QR login")
-	f.StringVar(&cookie, "cookie", "", "Cookie header from your logged-in cloud.huawei.com browser session")
-	f.StringVar(&cookieFile, "cookie-file", "", "Read Cookie header from a file")
-	f.BoolVar(&fromStdin, "stdin", false, "Read Cookie header from stdin")
-	f.StringVar(&csrfToken, "csrf-token", "", "Optional CSRFToken header (auto-extracted from Cookie if present)")
-	f.StringVar(&baseURL, "base-url", auth.DefaultBaseURL, "Huawei Cloud portal origin")
-	cmd.MarkFlagsMutuallyExclusive("qr", "cookie", "cookie-file", "stdin")
-	cmd.MarkFlagsMutuallyExclusive("qr-png", "cookie", "cookie-file", "stdin")
-	return cmd
-}
-
-func (a *App) cmdAuthStatus() *cobra.Command {
+	var opts loginOptions
 	var checkRemote bool
-	cmd := &cobra.Command{
-		Use:   "status",
-		Short: "Show masked login status for the current profile",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmtMode, err := a.OutputFormat(false)
-			if err != nil {
+	return a.AuthTree(func(login, status *cobra.Command) {
+		login.Short = "Reuse the verified session or sign in to Huawei Cloud"
+		status.Short = "Show masked login status for the current profile"
+		status.Flags().BoolVar(&checkRemote, "verify", false, "Verify session validity against the cloud server")
+		f := login.Flags()
+		f.BoolVar(&opts.useQR, "qr", false, "Force a fresh terminal QR login even if the stored session works")
+		f.BoolVar(&opts.qrPNG, "qr-png", false, "Show a temporary PNG path instead of terminal blocks for QR login")
+		f.StringVar(&opts.cookie, "cookie", "", "Cookie header from your logged-in cloud.huawei.com browser session")
+		f.StringVar(&opts.cookieFile, "cookie-file", "", "Read Cookie header from a file")
+		f.BoolVar(&opts.fromStdin, "stdin", false, "Read Cookie header from stdin")
+		f.StringVar(&opts.csrfToken, "csrf-token", "", "Optional CSRFToken header (auto-extracted from Cookie if present)")
+		f.StringVar(&opts.baseURL, "base-url", auth.DefaultBaseURL, "Huawei Cloud portal origin")
+		login.MarkFlagsMutuallyExclusive("qr", "cookie", "cookie-file", "stdin")
+		login.MarkFlagsMutuallyExclusive("qr-png", "cookie", "cookie-file", "stdin")
+	}, func(cmd *cobra.Command, cfgDir, format string, skip bool) error {
+		output := map[string]any{"schema_version": model.SchemaVersion, "profile": a.Profile, "logged_in": cmd.Name() != "logout"}
+		switch cmd.Name() {
+		case "login":
+			return a.login(cmd, cfgDir, format, opts, skip, output)
+		case "logout":
+			if err := auth.Delete(cfgDir, a.Profile); err != nil {
 				return err
 			}
-			cfgDir, err := a.ConfigPath()
-			if err != nil {
-				return err
+			if format != "json" {
+				fmt.Fprintf(a.Out, "Logged out profile %s (local catalog and backups preserved)\n", a.Profile)
 			}
+		case "status":
 			sess, err := auth.Load(cfgDir, a.Profile)
 			if err != nil {
 				return err
@@ -269,51 +60,170 @@ func (a *App) cmdAuthStatus() *cobra.Command {
 					return err
 				}
 			}
-			if fmtMode == "json" {
-				return a.WriteJSON(map[string]any{
-					"schema_version": model.SchemaVersion,
-					"profile":        a.Profile,
-					"logged_in":      true,
-					"account":        sess.AccountLabel,
-					"base_url":       sess.BaseURL,
-					"updated_at":     sess.UpdatedAt,
-				})
+
+			output["account"], output["base_url"], output["updated_at"] = sess.AccountLabel, sess.BaseURL, sess.UpdatedAt
+			if format != "json" {
+				fmt.Fprintf(a.Out, "Profile %s: logged in as %s (%s, updated %s)\n", a.Profile, sess.AccountLabel, sess.BaseURL, sess.UpdatedAt)
 			}
-			fmt.Fprintf(a.Out, "Profile %s: logged in as %s (%s, updated %s)\n", a.Profile, sess.AccountLabel, sess.BaseURL, sess.UpdatedAt)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&checkRemote, "verify", false, "Verify session validity against the cloud server")
-	return cmd
+		}
+		if format == "json" {
+			return a.WriteJSON(output)
+		}
+		return nil
+	})
 }
 
-func (a *App) cmdAuthLogout() *cobra.Command {
-	return &cobra.Command{
-		Use:   "logout",
-		Short: "Remove stored cloud credentials while preserving local catalog and backups",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmtMode, err := a.OutputFormat(false)
+type loginOptions struct {
+	cookie, cookieFile, csrfToken, baseURL string
+	fromStdin, useQR, qrPNG                bool
+}
+
+func (a *App) login(cmd *cobra.Command, cfgDir, format string, o loginOptions, skipScan bool, output map[string]any) error {
+	profileDir := storage.ProfileDir(cfgDir, a.Profile)
+	if o.cookieFile != "" || o.fromStdin {
+		var data []byte
+		var err error
+		if o.fromStdin {
+			data, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), 1<<20))
+		} else {
+			data, err = os.ReadFile(o.cookieFile)
+		}
+		if err != nil {
+			return err
+		}
+		o.cookie = string(data)
+	}
+	sess := auth.Session{BaseURL: o.baseURL, Cookie: strings.TrimSpace(o.cookie), CSRFToken: strings.TrimSpace(o.csrfToken)}
+	if sess.Cookie == "" && (cmd.Flags().Changed("cookie") || cmd.Flags().Changed("cookie-file") || o.fromStdin) {
+		return apperr.Usagef("empty Cookie input")
+	}
+	var saved *auth.Session
+	if !o.useQR && !o.qrPNG && sess.Cookie == "" && sess.CSRFToken == "" {
+		old, err := auth.Load(cfgDir, a.Profile)
+		if err != nil && !errors.Is(err, auth.ErrNotLoggedIn) {
+			return err
+		}
+		if err == nil && (!cmd.Flags().Changed("base-url") || strings.TrimRight(o.baseURL, "/") == old.BaseURL) {
+			saved = old
+			sess = *old
+		}
+	}
+	var cloud *source.CloudClient
+	var err error
+	for {
+		if sess.Cookie == "" {
+			cookie, csrf, err := a.scanQR(cmd, profileDir, o)
 			if err != nil {
 				return err
 			}
-			cfgDir, err := a.ConfigPath()
+			sess = auth.Session{BaseURL: o.baseURL, Cookie: cookie, CSRFToken: cmp.Or(sess.CSRFToken, csrf)}
+		}
+		cloud, err = source.OpenSession(cmd.Context(), &sess, a.HTTPClient)
+		if saved != nil && errors.Is(err, source.ErrSessionExpired) {
+			saved = nil
+			sess = auth.Session{}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		break
+	}
+	defer cloud.Close()
+	c, err := catalog.Open(cfgDir, a.Profile, true)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	b, err := c.Binding()
+	if err != nil {
+		return err
+	}
+	key := auth.AccountHash(sess.AccountID)
+	if err := a.CheckAccount(b, key); err != nil {
+		return err
+	}
+	if saved != nil {
+		current, err := auth.Load(cfgDir, a.Profile)
+		if err != nil {
+			return err
+		}
+		if *current != *saved {
+			return fmt.Errorf("profile session changed during verification; retry login")
+		}
+		fmt.Fprintln(a.Err, "Existing Huawei Cloud session verified.")
+	}
+	if err := auth.Save(cfgDir, a.Profile, &sess); err != nil {
+		return err
+	}
+	var summary any
+	if !skipScan {
+		fmt.Fprintln(a.Err, "Login saved. Checking cloud photos and videos...")
+		if _, err := c.Bind(catalog.KindCloud, []string{key}); err != nil {
+			return err
+		}
+		defer a.persistSession(cfgDir, sess, cloud)
+		res, err := c.SyncCloud(cmd.Context(), cloud, func(n int) { fmt.Fprintf(a.Err, "Indexed %d cloud items...\n", n) })
+		if err != nil {
+			return fmt.Errorf("login saved, gallery sync incomplete: %w", err)
+		}
+		fmt.Fprintf(a.Err, "Indexed %d items (%d added).\n", res.Assets, res.Added)
+		report := map[string]any{"assets": res.Assets, "scan_id": res.ScanID, "added": res.Added}
+		metadata, err := a.IndexMetadata(cmd, c, cloud)
+		if err != nil {
+			return err
+		}
+		report["metadata"] = metadata
+		summary = report
+	}
+
+	if format == "json" {
+		output["scan"], output["account"], output["base_url"] = summary, sess.AccountLabel, sess.BaseURL
+		output["session_file"] = filepath.Join(profileDir, "session.json")
+		return a.WriteJSON(output)
+	}
+	fmt.Fprintf(a.Out, "Logged in profile %s as %s\n", a.Profile, sess.AccountLabel)
+	return nil
+}
+
+func (a *App) scanQR(cmd *cobra.Command, dir string, o loginOptions) (string, string, error) {
+	client := source.NewCloud(auth.Session{BaseURL: o.baseURL}, a.HTTPClient)
+	defer client.Close()
+	for attempt := 1; ; attempt++ {
+		qs, err := client.StartQRLogin(cmd.Context())
+		if err != nil {
+			return "", "", err
+		}
+		if attempt == 1 {
+			fmt.Fprintln(a.Err, "Scan this QR code with your Huawei phone (Settings -> Huawei ID -> Scan):")
+		} else {
+			fmt.Fprintf(a.Err, "QR code expired, refreshed (#%d). Please scan the new QR code:\n", attempt)
+		}
+		var path string
+		if o.qrPNG {
+			path, err = auth.TempQRPNG(filepath.Join(dir, "cache"), qs.QRContent)
 			if err != nil {
-				return err
+				return "", "", err
 			}
-			if err := auth.Delete(cfgDir, a.Profile); err != nil {
-				return err
+			fmt.Fprintln(a.Err, "Open QR image:", path)
+		} else if err := qr.RenderQR(a.Err, qs.QRContent); err != nil {
+			return "", "", err
+		}
+		fmt.Fprintln(a.Err, "Waiting for scan (auto-refreshes on expiry, Ctrl+C to cancel)...")
+		ck, csrf, err := client.WaitQRLogin(cmd.Context(), qs, func(st source.QRStatus) {
+			switch st {
+			case source.QRScanned:
+				fmt.Fprintln(a.Err, "QR code scanned. Please confirm login on your phone...")
+			case source.QRConfirmed:
+				fmt.Fprintln(a.Err, "Phone confirmation received. Verifying Huawei Cloud session...")
 			}
-			if fmtMode == "json" {
-				return a.WriteJSON(map[string]any{
-					"schema_version": model.SchemaVersion,
-					"profile":        a.Profile,
-					"logged_in":      false,
-				})
-			}
-			fmt.Fprintf(a.Out, "Logged out profile %s (local catalog and backups preserved)\n", a.Profile)
-			return nil
-		},
+		})
+		if path != "" {
+			_ = os.Remove(path)
+		}
+		if !errors.Is(err, source.ErrQRExpired) {
+			return ck, csrf, err
+		}
 	}
 }
 

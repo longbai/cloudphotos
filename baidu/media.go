@@ -1,12 +1,9 @@
 package baidu
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"path"
 	"runtime"
@@ -14,12 +11,16 @@ import (
 	"time"
 
 	"github.com/longbai/cloudphotos/internal/cloud"
-	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
 
-const pcs = "https://pcs.baidu.com/rest/2.0/pcs/"
+const (
+	pcs          = "https://pcs.baidu.com/rest/2.0/pcs/"
+	pcsFile      = pcs + "file"
+	pcsThumbnail = pcs + "thumbnail"
+	pcsAppID     = "266719"
+)
 
 // Validate the stored locator even when opening an old local snapshot.
 func (c *Client) check(r model.Resource) error {
@@ -48,40 +49,12 @@ func (c *Client) original(ctx context.Context, r model.Resource, start, end int6
 	if err := c.check(r); err != nil {
 		return nil, err
 	}
-	if start < 0 || end < start || end > r.Size {
-		return nil, errors.New("invalid media range")
-	}
-	if start == end {
-		return io.NopCloser(bytes.NewReader(nil)), nil
-	}
-	var interval string
-	if start != 0 || end != r.Size {
-		interval = fmt.Sprintf("bytes=%d-%d", start, end-1)
-	}
-	resp, err := c.get(ctx, pcs+"file", url.Values{"method": {"download"}, "app_id": {"266719"}, "path": {r.Locator}}, interval, originalUserAgent(r.Size))
-	if err != nil {
-		return nil, err
-	}
-	typ := strings.ToLower(resp.Header.Get("Content-Type"))
-	valid := !strings.Contains(typ, "json") && !strings.HasPrefix(typ, "text/")
-	if resp.StatusCode == http.StatusPartialContent {
-		valid = valid && resp.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", start, end-1, r.Size)
-	} else {
-		valid = valid && interval == ""
-	}
-	if !valid || resp.ContentLength >= 0 && resp.ContentLength != end-start {
-		resp.Body.Close()
-		return nil, errors.New("Baidu returned an unexpected file or byte range")
-	}
-	return resp.Body, nil
+	req := c.request(pcsFile, url.Values{"method": {"download"}, "app_id": {pcsAppID}, "path": {r.Locator}}, originalUserAgent(r.Size))
+	return req.Open(ctx, r.Size, start, end)
 }
 
 func (c *Client) OpenStream(ctx context.Context, r model.Resource, offset int64) (io.ReadCloser, error) {
-	body, err := c.original(ctx, r, offset, r.Size)
-	if err != nil {
-		return nil, err
-	}
-	return cloud.RetryStream{ReadCloser: body, Msg: "interrupted Baidu Netdisk download"}, nil
+	return c.original(ctx, r, offset, r.Size)
 }
 
 func (c *Client) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
@@ -93,17 +66,7 @@ func (c *Client) ReadMetadataBatch(ctx context.Context, rs []model.Resource, wor
 func (c *Client) readMetadata(ctx context.Context, r model.Resource) source.MetadataReading {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	fetch := func(start, n int64) ([]byte, error) {
-		body, err := c.original(ctx, r, start, start+n)
-		if err != nil {
-			return nil, err
-		}
-		defer body.Close()
-		data := make([]byte, n)
-		_, err = io.ReadFull(body, data)
-		return data, err
-	}
-	return source.ReadMetadata(r, fetch)
+	return source.ReadStreamMetadata(r, func(start, end int64) (io.ReadCloser, error) { return c.original(ctx, r, start, end) })
 }
 
 func (c *Client) Previews(ctx context.Context, rs []model.Resource, large bool) ([]cloud.Preview, error) {
@@ -111,18 +74,7 @@ func (c *Client) Previews(ctx context.Context, rs []model.Resource, large bool) 
 	if large {
 		size = "1600"
 	}
-	results := make([]cloud.Preview, len(rs))
-	for i, r := range rs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		data, err := c.preview(ctx, r, size)
-		if apperr.Code(err) == apperr.Login {
-			return nil, err
-		}
-		results[i].Data, results[i].Err = data, err
-	}
-	return results, nil
+	return source.PreviewBatch(ctx, rs, func(r model.Resource) ([]byte, error) { return c.preview(ctx, r, size) })
 }
 
 func (c *Client) preview(ctx context.Context, r model.Resource, size string) ([]byte, error) {
@@ -131,10 +83,6 @@ func (c *Client) preview(ctx context.Context, r model.Resource, size string) ([]
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	resp, err := c.get(ctx, pcs+"thumbnail", url.Values{"app_id": {"266719"}, "method": {"generate"}, "path": {r.Locator}, "width": {size}, "height": {size}, "quality": {"90"}}, "", userAgent)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	return cloud.ReadJPEG(resp.Body, 12<<20, 32e6)
+	params := url.Values{"app_id": {pcsAppID}, "method": {"generate"}, "path": {r.Locator}, "width": {size}, "height": {size}, "quality": {"90"}}
+	return c.request(pcsThumbnail, params, userAgent).JPEG(ctx, 12<<20)
 }

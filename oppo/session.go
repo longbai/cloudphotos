@@ -90,7 +90,7 @@ func load(dir string) (session, error) {
 	return s, nil
 }
 func Logout(dir string) error {
-	if err := os.Remove(filepath.Join(dir, sessionFile)); err != nil && !os.IsNotExist(err) {
+	if err := storage.RemoveSession(dir); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(filepath.Join(dir, "qr")); err != nil {

@@ -60,6 +60,7 @@ func TestMetadataKeepsSuccessAfterFailure(t *testing.T) {
 		r := model.Resource{Role: model.RoleOriginal, Name: id + ".jpg", SourceKey: "test", Version: "1", Size: 100, Quality: model.QualityOriginal}
 		rows = append(rows, model.Asset{ID: id, Name: r.Name, Type: model.TypePhoto, SourceKey: "test", MetadataPending: true, Resources: []model.Resource{r}})
 	}
+	rows[1].Favorite, rows[1].Title, rows[1].Latitude, rows[1].Longitude = new(false), new(""), new(0.0), new(1.0)
 	if err = c.WritePage(scan, rows, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +73,10 @@ func TestMetadataKeepsSuccessAfterFailure(t *testing.T) {
 	snap, err := c.LoadActive()
 	if err != nil {
 		t.Fatal(err)
+	}
+	a, b := snap.Assets[0], snap.Assets[1]
+	if a.Favorite != nil || a.Title != nil || a.Latitude != nil || b.Favorite == nil || *b.Favorite || b.Title == nil || *b.Title != "" || b.Latitude == nil || *b.Latitude != 0 {
+		t.Fatal("NULL and known zero values must remain distinct")
 	}
 	if !snap.Assets[0].MetadataPending || snap.Assets[1].MetadataPending || snap.Assets[1].TakenLocal != "2020-02-03T12:34:56" {
 		t.Fatal("wrong metadata after partial success")

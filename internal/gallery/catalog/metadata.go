@@ -63,7 +63,7 @@ func (c *Catalog) saveReading(scan int64, a *model.Asset, book *gps2city.Book) e
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec("UPDATE assets SET taken_local=?,taken_offset=?,latitude=?,longitude=?,places=? WHERE scan_id=? AND id=?", emptyNull(a.TakenLocal), emptyNull(a.TakenOffset), nullFloat(a.Latitude), nullFloat(a.Longitude), nullList(a.Places), scan, a.ID)
+	result, err := tx.Exec("UPDATE assets SET taken_local=?,taken_offset=?,latitude=?,longitude=?,places=? WHERE scan_id=? AND id=?", emptyNull(a.TakenLocal), emptyNull(a.TakenOffset), a.Latitude, a.Longitude, nullList(a.Places), scan, a.ID)
 	if err != nil {
 		return err
 	}

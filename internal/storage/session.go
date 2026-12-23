@@ -29,3 +29,12 @@ func SaveSession(dir string, value any) error {
 	}
 	return os.Rename(f.Name(), filepath.Join(dir, "session.json"))
 }
+
+// RemoveSession only removes the current profile's local credentials.
+func RemoveSession(dir string) error {
+	err := os.Remove(filepath.Join(dir, "session.json"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}

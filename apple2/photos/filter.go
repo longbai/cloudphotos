@@ -3,6 +3,8 @@ package photos
 import (
 	"strings"
 	"time"
+
+	"github.com/longbai/cloudphotos/internal/gallery/filters"
 )
 
 type Filter struct {
@@ -31,31 +33,7 @@ func (o Filter) matches(a Asset) bool {
 		strings.Contains(strings.ToLower(a.Description), strings.ToLower(o.Description)) && day >= o.From && (o.To == "" || day <= o.To) &&
 		has([]string{a.UUID}, o.UUID) &&
 		strings.Contains(strings.ToLower(a.Filename), strings.ToLower(o.Filename)) &&
-		(o.Address == "" || has(a.Places, []string{o.Address})) && has(a.Labels, o.Label) && hasPlace(a.Places, o.Place) && has(a.Albums, o.Album) && has(a.Keywords, o.Keyword) && has(a.Persons, o.Person)
+		(o.Address == "" || has(a.Places, []string{o.Address})) && has(a.Labels, o.Label) && filters.MatchText(a.Places, o.Place, true, false) && has(a.Albums, o.Album) && has(a.Keywords, o.Keyword) && has(a.Persons, o.Person)
 }
 
-func has(labels []string, wants []string) bool {
-	if len(wants) == 0 {
-		return true
-	}
-	for _, want := range wants {
-		for _, s := range labels {
-			if strings.EqualFold(s, want) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func hasPlace(names, filters []string) bool {
-	for _, filter := range filters {
-		term := strings.ToLower(filter)
-		for _, name := range names {
-			if strings.Contains(strings.ToLower(name), term) {
-				return true
-			}
-		}
-	}
-	return len(filters) == 0
-}
+func has(labels, wants []string) bool { return filters.MatchText(labels, wants, false, false) }

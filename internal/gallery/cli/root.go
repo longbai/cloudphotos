@@ -175,7 +175,7 @@ func (a *App) WriteJSON(v any) error {
 	return enc.Encode(v)
 }
 
-func (a *App) writeJSONL(rows []any) error {
+func writeJSONL[T any](a *App, rows []T) error {
 	enc := json.NewEncoder(a.Out)
 	enc.SetEscapeHTML(false)
 	for _, r := range rows {
@@ -186,18 +186,33 @@ func (a *App) writeJSONL(rows []any) error {
 	return nil
 }
 
-func (a *App) writeCSV(header []string, rows [][]string) error {
-	w := csv.NewWriter(a.Out)
-	if err := w.Write(header); err != nil {
-		return err
+// writeRows streams records without retaining a second copy of the result.
+func writeRows[T any](a *App, mode string, header []string, items []T, fields func(T) []string) error {
+	if mode == "jsonl" {
+		return writeJSONL(a, items)
 	}
-	for _, r := range rows {
-		if err := w.Write(r); err != nil {
+	if mode == "csv" {
+		w := csv.NewWriter(a.Out)
+		if err := w.Write(header); err != nil {
 			return err
 		}
+		for _, item := range items {
+			if err := w.Write(fields(item)); err != nil {
+				return err
+			}
+		}
+		w.Flush()
+		return w.Error()
 	}
-	w.Flush()
-	return w.Error()
+	if len(items) == 0 {
+		return nil
+	}
+	w := a.newTabWriter()
+	fmt.Fprintln(w, strings.ToUpper(strings.Join(header, "\t")))
+	for _, item := range items {
+		fmt.Fprintln(w, strings.Join(fields(item), "\t"))
+	}
+	return w.Flush()
 }
 
 func (a *App) newTabWriter() *tabwriter.Writer {

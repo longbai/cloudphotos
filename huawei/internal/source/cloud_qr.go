@@ -1,6 +1,7 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 )
 
@@ -55,7 +57,6 @@ const (
 	QRScanned   QRStatus = "scanned"
 	QRConfirmed QRStatus = "confirmed"
 	QRExpired   QRStatus = "expired"
-	QRCanceled  QRStatus = "canceled"
 )
 
 func (c *CloudClient) idBaseURL() string {
@@ -78,18 +79,12 @@ func (c *CloudClient) qrPortal(ctx context.Context, client *http.Client) (string
 	if c.session.BaseURL != auth.DefaultBaseURL || c.endpoints.IDBaseURL != "" {
 		return base, fallback, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.session.BaseURL+"/", nil)
+	req := cloud.Request{Client: client, Label: "Huawei Cloud login page", URL: c.session.BaseURL + "/"}
+	resp, err := req.Do(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", fmt.Errorf("open Huawei Cloud login page: %w", err)
-	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("Huawei Cloud login page returned HTTP %d", resp.StatusCode)
-	}
 	page, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return "", "", err
@@ -116,6 +111,28 @@ type qrPage struct {
 	} `json:"localInfo"`
 }
 
+// QR endpoints use the same form headers and one-megabyte JSON limit.
+func qrPost(ctx context.Context, client *http.Client, base, referer, endpoint string, form url.Values, dst any) error {
+	req := cloud.Request{Client: client, Label: "Huawei QR login", URL: base + endpoint, Form: form,
+		Header: http.Header{"Accept": {"application/json"}, "Origin": {base}, "Referer": {referer}}}
+	resp, err := req.Send(ctx)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Huawei QR request returned HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(raw, dst) != nil {
+		return errors.New("invalid Huawei QR response")
+	}
+	return nil
+}
+
 func initQRPage(ctx context.Context, client *http.Client, base, referer string) (qrPage, error) {
 	var page qrPage
 	frame, err := url.Parse(referer)
@@ -130,21 +147,13 @@ func initQRPage(ctx context.Context, client *http.Client, base, referer string) 
 	form.Set("regionCode", form.Get("countryCode"))
 	form.Del("countryCode")
 	endpoint := base + "/CAS/IDM_W/ajaxHandler/login/getPageInfo?cVersion=" + strings.TrimSuffix(huaweiCVersion, "_blue")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	req := cloud.Request{Client: client, Label: "Huawei ID initialization", URL: endpoint, Form: form,
+		Header: http.Header{"Origin": {base}, "Referer": {referer}}}
+	resp, err := req.Do(ctx)
 	if err != nil {
 		return page, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", base)
-	req.Header.Set("Referer", referer)
-	resp, err := client.Do(req)
-	if err != nil {
-		return page, fmt.Errorf("initialize Huawei ID: %w", err)
-	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return page, fmt.Errorf("Huawei ID initialization returned HTTP %d", resp.StatusCode)
-	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&page); err != nil {
 		return page, fmt.Errorf("decode Huawei ID page: %w", err)
 	}
@@ -167,10 +176,6 @@ func (c *CloudClient) StartQRLogin(ctx context.Context) (*QRSession, error) {
 		return nil, err
 	}
 
-	ep := c.endpoints.QRStart
-	if ep == "" {
-		ep = DefaultCloudEndpoints().QRStart
-	}
 	var page qrPage
 	form := url.Values{"appID": {"com.huawei.hwidweb"}, "confirmFlag": {"1"}, "version": {huaweiQRVersion}, "reqClientType": {"700"}, "loginChannel": {"7000700"}, "appBrand": {"HUAWEI"}}
 	if c.session.BaseURL == auth.DefaultBaseURL && c.endpoints.IDBaseURL == "" {
@@ -188,30 +193,8 @@ func (c *CloudClient) StartQRLogin(ctx context.Context) (*QRSession, error) {
 			}
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, idBase+ep, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Origin", idBase)
-	req.Header.Set("Referer", referer)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request QR code failed: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("QR login init (%s) returned HTTP %d", ep, resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
 	var res struct {
 		ResultCode   json.RawMessage `json:"resultCode"`
-		ErrorDesc    string          `json:"errorDesc"`
 		Content      string          `json:"content"`
 		QRCode       string          `json:"qrCode"`
 		QRToken      string          `json:"qrToken"`
@@ -220,11 +203,15 @@ func (c *CloudClient) StartQRLogin(ctx context.Context) (*QRSession, error) {
 		PollInterval int             `json:"pollInterval"`
 		ExpiresIn    int             `json:"expiresIn"`
 	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return nil, fmt.Errorf("decode QR login init response: %w", err)
+	ep := cmp.Or(c.endpoints.QRStart, DefaultCloudEndpoints().QRStart)
+	if err := qrPost(ctx, httpClient, idBase, referer, ep, form, &res); err != nil {
+		return nil, err
 	}
-	if rc := strings.Trim(string(res.ResultCode), `" `); rc != "" && rc != "0" {
-		return nil, fmt.Errorf("QR login init error %s: %s", rc, res.ErrorDesc)
+	if rc := trimJSON(res.ResultCode); rc != "" && rc != "0" {
+		if _, err := strconv.Atoi(rc); err != nil {
+			return nil, errors.New("invalid QR login result")
+		}
+		return nil, fmt.Errorf("QR login init error %s", rc)
 	}
 	if res.Content == "" {
 		return nil, fmt.Errorf("QR login init response did not include content")
@@ -266,15 +253,28 @@ func (c *CloudClient) StartQRLogin(ctx context.Context) (*QRSession, error) {
 	}, nil
 }
 
+type qrPollResult struct {
+	ResultCode  json.RawMessage `json:"resultCode"`
+	UserID      json.RawMessage `json:"userID"`
+	SiteID      json.RawMessage `json:"siteID"`
+	AccountType json.RawMessage `json:"accountType"`
+	Code        string          `json:"code"`
+	UserAccount string          `json:"userAccount"`
+	OpType      json.RawMessage `json:"opType"`
+	CallbackURL string          `json:"callbackURL"`
+	CSRFToken   string          `json:"csrfToken"`
+}
+
+var qrStatuses = map[string]QRStatus{
+	"0": QRConfirmed, "103000201": QRExpired, "103000202": QRScanned, "103000200": QRPending,
+}
+
 // WaitQRLogin polls /DimensionalCode/async until the user confirms on their phone,
 // then exchanges the confirmation code via /CAS/IDM_W/ajaxHandler/codeRemoteLogin
 // and follows callbackURL to collect cloud.huawei.com session cookies.
 func (c *CloudClient) WaitQRLogin(ctx context.Context, qs *QRSession, onStatus func(QRStatus)) (cookieHeader, csrfToken string, err error) {
 	httpClient := c.withJar(qs.jar)
-	ep := c.endpoints.QRPoll
-	if ep == "" {
-		ep = DefaultCloudEndpoints().QRPoll
-	}
+	ep := cmp.Or(c.endpoints.QRPoll, DefaultCloudEndpoints().QRPoll)
 	last := QRStatus("")
 
 	for {
@@ -285,59 +285,18 @@ func (c *CloudClient) WaitQRLogin(ctx context.Context, qs *QRSession, onStatus f
 			return "", "", apperr.Wrap(apperr.Login, ErrQRExpired)
 		}
 
-		pollURL := fmt.Sprintf("%s%s?version=%s&t=%f", qs.IDBaseURL, ep, huaweiQRVersion, rand.Float64())
+		pollURL := fmt.Sprintf("%s?version=%s&t=%f", ep, huaweiQRVersion, rand.Float64())
 		form := url.Values{}
 		if qs.QRToken != "" {
 			form.Set("qrToken", qs.QRToken)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, pollURL, strings.NewReader(form.Encode()))
-		if err != nil {
+		var poll qrPollResult
+		if err := qrPost(ctx, httpClient, qs.IDBaseURL, qs.referer, pollURL, form, &poll); err != nil {
 			return "", "", err
 		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("Origin", qs.IDBaseURL)
-		req.Header.Set("Referer", qs.referer)
-
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			return "", "", fmt.Errorf("poll QR status failed: %w", err)
-		}
-		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		resp.Body.Close()
-		if rerr != nil {
-			return "", "", rerr
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return "", "", fmt.Errorf("QR poll (%s) returned HTTP %d", ep, resp.StatusCode)
-		}
-
-		var poll struct {
-			ResultCode  json.RawMessage `json:"resultCode"`
-			UserID      json.RawMessage `json:"userID"`
-			SiteID      json.RawMessage `json:"siteID"`
-			AccountType json.RawMessage `json:"accountType"`
-			Code        string          `json:"code"`
-			UserAccount string          `json:"userAccount"`
-			OpType      json.RawMessage `json:"opType"`
-			CallbackURL string          `json:"callbackURL"`
-			CSRFToken   string          `json:"csrfToken"`
-		}
-		if err := json.Unmarshal(raw, &poll); err != nil {
-			return "", "", fmt.Errorf("decode QR poll response: %w", err)
-		}
-		rc := strings.Trim(string(poll.ResultCode), `" `)
-		var st QRStatus
-		switch rc {
-		case "0":
-			st = QRConfirmed
-		case "103000201":
-			st = QRExpired
-		case "103000202":
-			st = QRScanned
-		case "103000200":
-			st = QRPending
-		default:
+		rc := trimJSON(poll.ResultCode)
+		st, ok := qrStatuses[rc]
+		if !ok {
 			if _, err := strconv.Atoi(rc); err != nil {
 				return "", "", apperr.New(apperr.Login, "invalid QR poll result")
 			}
@@ -355,7 +314,7 @@ func (c *CloudClient) WaitQRLogin(ctx context.Context, qs *QRSession, onStatus f
 		case QRConfirmed:
 			cbURL := poll.CallbackURL
 			if cbURL == "" && poll.Code != "" {
-				cbURL, err = c.exchangeQRCode(ctx, httpClient, qs, trimJSON(poll.UserID), trimJSON(poll.SiteID), trimJSON(poll.AccountType), poll.Code, poll.UserAccount, trimJSON(poll.OpType))
+				cbURL, err = c.exchangeQRCode(ctx, httpClient, qs, poll)
 				if err != nil {
 					return "", "", err
 				}
@@ -370,11 +329,7 @@ func (c *CloudClient) WaitQRLogin(ctx context.Context, qs *QRSession, onStatus f
 			if ck == "" {
 				return "", "", apperr.New(apperr.Login, "QR login confirmed but no session cookies were received")
 			}
-			csrf := auth.ExtractCSRF(ck)
-			if csrf == "" {
-				csrf = strings.TrimSpace(poll.CSRFToken)
-			}
-			return ck, csrf, nil
+			return ck, cmp.Or(auth.ExtractCSRF(ck), strings.TrimSpace(poll.CSRFToken)), nil
 		case QRExpired:
 			return "", "", apperr.Wrap(apperr.Login, ErrQRExpired)
 		}
@@ -410,8 +365,7 @@ func (c *CloudClient) followQRCallback(ctx context.Context, client *http.Client,
 		// Leave cookie selection to the jar and never forward ticket-bearing URLs.
 		req.Header.Del("Referer")
 		host := req.URL.Hostname()
-		regional := c.session.BaseURL == auth.DefaultBaseURL && req.URL.Scheme == "https" && req.URL.User == nil &&
-			(req.URL.Port() == "" || req.URL.Port() == "443") && strings.HasSuffix(host, ".cloud.huawei.com")
+		regional := c.session.BaseURL == auth.DefaultBaseURL && securePortal(req.URL) && strings.HasSuffix(host, ".cloud.huawei.com")
 		if len(via) >= 10 {
 			blocked = "too many redirects at " + host
 			return http.ErrUseLastResponse
@@ -425,11 +379,8 @@ func (c *CloudClient) followQRCallback(ctx context.Context, client *http.Client,
 		}
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return apperr.New(apperr.Login, "invalid login callback")
-	}
-	resp, err := cp.Do(req)
+	req := cloud.Request{Client: &cp, Label: "Huawei login callback", URL: u.String()}
+	resp, err := req.Send(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -453,17 +404,12 @@ func (c *CloudClient) followQRCallback(ctx context.Context, client *http.Client,
 	return nil
 }
 
-func (c *CloudClient) exchangeQRCode(ctx context.Context, httpClient *http.Client, qs *QRSession, userID, siteID, accountType, code, userAccount, opType string) (string, error) {
-	ep := c.endpoints.QRExchange
-	if ep == "" {
-		ep = DefaultCloudEndpoints().QRExchange
-	}
+func (c *CloudClient) exchangeQRCode(ctx context.Context, httpClient *http.Client, qs *QRSession, poll qrPollResult) (string, error) {
+	ep := cmp.Or(c.endpoints.QRExchange, DefaultCloudEndpoints().QRExchange)
 	loginAction := c.session.BaseURL + "/others/login.action"
 	lang := "zh-cn"
 	if frame, err := url.Parse(qs.referer); err == nil {
-		if l := frame.Query().Get("lang"); l != "" {
-			lang = l
-		}
+		lang = cmp.Or(frame.Query().Get("lang"), lang)
 		if frame.Query().Get("service") == auth.DefaultBaseURL+":443/others/login.action" && c.session.BaseURL == auth.DefaultBaseURL {
 			loginAction = frame.Query().Get("service")
 		}
@@ -477,52 +423,28 @@ func (c *CloudClient) exchangeQRCode(ctx context.Context, httpClient *http.Clien
 		"appID":         {"com.huawei.hwidweb"},
 		"clientID":      {huaweiClientID},
 		"languageCode":  {lang},
-		"userID":        {userID},
-		"siteID":        {siteID},
-		"accountType":   {accountType},
-		"code":          {code},
+		"userID":        {trimJSON(poll.UserID)},
+		"siteID":        {trimJSON(poll.SiteID)},
+		"accountType":   {trimJSON(poll.AccountType)},
+		"code":          {poll.Code},
 		"qrCode":        {qs.QRCode},
-		"userAccount":   {userAccount},
-		"opType":        {opType},
+		"userAccount":   {poll.UserAccount},
+		"opType":        {trimJSON(poll.OpType)},
 	}
 	version := huaweiCVersion
 	if qs.page.Token != "" {
 		form.Set("pageToken", qs.page.Token)
 		form.Set("pageTokenKey", qs.page.Key)
-		if qs.page.Local.Version != "" {
-			version = qs.page.Local.Version
-		}
+		version = cmp.Or(qs.page.Local.Version, version)
 	}
-	u := fmt.Sprintf("%s%s?cVersion=%s&reflushCode=%f", qs.IDBaseURL, ep, url.QueryEscape(version), rand.Float64())
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Origin", qs.IDBaseURL)
-	req.Header.Set("Referer", qs.referer)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("codeRemoteLogin failed: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", apperr.New(apperr.Login, "codeRemoteLogin returned HTTP %d", resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
+	u := fmt.Sprintf("%s?cVersion=%s&reflushCode=%f", ep, url.QueryEscape(version), rand.Float64())
 	var out struct {
 		IsSuccess   json.RawMessage `json:"isSuccess"`
 		CallbackURL string          `json:"callbackURL"`
 		ErrorCode   json.RawMessage `json:"errorCode"`
-		ErrorDesc   string          `json:"errorDesc"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("decode codeRemoteLogin response: %w", err)
+	if err := qrPost(ctx, httpClient, qs.IDBaseURL, qs.referer, u, form, &out); err != nil {
+		return "", apperr.Wrap(apperr.Login, err)
 	}
 	if success := trimJSON(out.IsSuccess); out.CallbackURL == "" || (success != "" && success != "1" && success != "true") {
 		return "", apperr.New(apperr.Login, "codeRemoteLogin failed (code %s)", trimJSON(out.ErrorCode))

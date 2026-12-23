@@ -174,19 +174,13 @@ func (a *authClient) doJSON(ctx context.Context, method, rawURL string, body any
 		}
 		r = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, r)
-	if err != nil || !trustedHost(req.URL) {
-		return 0, errors.New("invalid Apple sign-in URL")
-	}
+	req := cloud.Request{Client: a.http, Label: "Apple sign-in", Method: method, URL: rawURL, Body: r, Header: make(http.Header), Trusted: trustedHost}
 	if setHeaders != nil {
 		setHeaders(req.Header)
 	}
-	resp, err := a.http.Do(req)
+	resp, err := req.Send(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		return 0, errors.New("Apple sign-in network request failed")
+		return 0, err
 	}
 	defer resp.Body.Close()
 	if acct, ok := dst.(*accountResponse); ok {

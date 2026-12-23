@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/longbai/cloudphotos/internal/gallery/manifest"
@@ -61,10 +62,9 @@ type Item struct {
 
 // AssetPlan groups the items of one asset.
 type AssetPlan struct {
-	Asset      *model.Asset
-	Media      []*Item
-	Sidecar    *Item
-	SidecarXMP *Item
+	Asset    *model.Asset
+	Media    []*Item
+	Sidecars []*Sidecar
 }
 
 // Stats summarizes a plan.
@@ -89,9 +89,6 @@ type Plan struct {
 	Alloc   *Allocator
 	Current map[string]*manifest.Output // current managed row per (asset, role, kind)
 }
-
-// CurKey keys Plan.Current.
-func CurKey(assetID, role, kind string) string { return assetID + "\x00" + role + "\x00" + kind }
 
 // Allocator hands out non-conflicting relative paths.
 type Allocator struct {
@@ -149,7 +146,7 @@ func (a *Allocator) Take(desired, assetID string, also func(string) []string) (s
 			}
 		}
 		for k := 2; !found; k++ {
-			cand = InsertSuffix(desired, "__"+IDDigest(assetID, "", 64)+"_"+itoa(k))
+			cand = InsertSuffix(desired, "__"+IDDigest(assetID, "", 64)+"_"+strconv.Itoa(k))
 			found = try(cand)
 		}
 	}
@@ -162,23 +159,11 @@ func (a *Allocator) Take(desired, assetID string, also func(string) []string) (s
 	return cand, renamed
 }
 
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for n > 0 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-		n /= 10
-	}
-	return string(b)
+// Sidecar ties an output to its format throughout allocation, preview and export.
+type Sidecar struct {
+	Item
+	Role, Extension string
 }
-
-// SidecarPath returns the JSON sidecar path for a media path.
-func SidecarPath(mediaRel string) string { return mediaRel + ".json" }
-
-// SidecarXMPPath returns the XMP sidecar path for a media path.
-func SidecarXMPPath(mediaRel string) string { return mediaRel + ".xmp" }
 
 // acceptableQuality applies the original-quality policy.
 func acceptableQuality(r *model.Resource, strict bool) (bool, string) {
@@ -205,7 +190,7 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 	ever := map[string]bool{}
 	for i := range outputs {
 		out := &outputs[i]
-		k := CurKey(out.AssetID, out.Role, out.Kind)
+		k := manifest.OutputKey(out.AssetID, out.Role, out.Kind)
 		if out.Status == manifest.StatusCommitted || out.Status == manifest.StatusSuperseded {
 			ever[k] = true
 		}
@@ -221,6 +206,14 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 		primary bool
 	}
 	var toAlloc []pending
+	type format struct{ role, ext string }
+	var formats []format
+	if o.Sidecar {
+		formats = append(formats, format{SidecarRole, ".json"})
+	}
+	if o.SidecarXMP {
+		formats = append(formats, format{SidecarXMPRole, ".xmp"})
+	}
 
 	for _, a := range assets {
 		ap := &AssetPlan{Asset: a}
@@ -234,21 +227,19 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 		for i, r := range res {
 			it := &Item{Asset: a, Res: r, Kind: manifest.KindMedia, RelPath: paths[i], Missing: missing}
 			ap.Media = append(ap.Media, it)
-			k := CurKey(a.ID, r.Role, manifest.KindMedia)
+			k := manifest.OutputKey(a.ID, r.Role, manifest.KindMedia)
 			cur := p.Current[k]
 			if ok, why := acceptableQuality(r, o.RequireOriginal); !ok {
 				it.Action, it.Reason = ActFail, why
 				continue
 			}
-			if o.Mode == ModeOnlyNew && ever[k] {
+			switch {
+			case o.Mode == ModeOnlyNew && ever[k]:
 				it.Action, it.Reason = ActSkip, "already_exported"
-				if cur != nil {
-					it.RelPath, it.Existing = cur.RelPath, cur
-				}
-				continue
-			}
-			if o.Mode == ModeUpdateErrors && !failures[manifest.FailureKey(a.ID, r.Role, manifest.KindMedia)] {
+			case o.Mode == ModeUpdateErrors && !failures[k]:
 				it.Action, it.Reason = ActSkip, "no_error"
+			}
+			if it.Action == ActSkip {
 				if cur != nil {
 					it.RelPath, it.Existing = cur.RelPath, cur
 				}
@@ -259,11 +250,8 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 				toAlloc = append(toAlloc, pending{it, paths[i], r == a.Primary()})
 			}
 		}
-		if o.Sidecar {
-			ap.Sidecar = &Item{Asset: a, Kind: manifest.KindSidecar, Action: ActSidecar}
-		}
-		if o.SidecarXMP {
-			ap.SidecarXMP = &Item{Asset: a, Kind: manifest.KindSidecar, Action: ActSidecar}
+		for _, format := range formats {
+			ap.Sidecars = append(ap.Sidecars, &Sidecar{Item: Item{Asset: a, Kind: manifest.KindSidecar, Action: ActSidecar}, Role: format.role, Extension: format.ext})
 		}
 		p.Assets = append(p.Assets, ap)
 	}
@@ -278,29 +266,24 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 	})
 	for _, pd := range toAlloc {
 		var also func(string) []string
-		needJSON := o.Sidecar && pd.primary && p.Current[CurKey(pd.item.Asset.ID, SidecarRole, manifest.KindSidecar)] == nil
-		needXMP := o.SidecarXMP && pd.primary && p.Current[CurKey(pd.item.Asset.ID, SidecarXMPRole, manifest.KindSidecar)] == nil
-		if needJSON || needXMP {
+		if pd.primary && len(formats) > 0 {
 			also = func(s string) []string {
-				var out []string
-				if needJSON {
-					out = append(out, SidecarPath(s))
+				var paths []string
+				for _, f := range formats {
+					if p.Current[manifest.OutputKey(pd.item.Asset.ID, f.role, manifest.KindSidecar)] == nil {
+						paths = append(paths, s+f.ext)
+					}
 				}
-				if needXMP {
-					out = append(out, SidecarXMPPath(s))
-				}
-				return out
+				return paths
 			}
 		}
 		pd.item.RelPath, pd.item.Renamed = p.Alloc.Take(pd.desired, pd.item.Asset.ID, also)
 	}
 
 	// Sidecar paths and tentative actions.
-	planSidecar := func(ap *AssetPlan, sc *Item, role string, pathFn func(string) string) {
-		if sc == nil {
-			return
-		}
-		cur := p.Current[CurKey(ap.Asset.ID, role, manifest.KindSidecar)]
+	planSidecar := func(ap *AssetPlan, sc *Sidecar) {
+		key := manifest.OutputKey(ap.Asset.ID, sc.Role, manifest.KindSidecar)
+		cur := p.Current[key]
 		active := false
 		for _, it := range ap.Media {
 			if it.Action == ActWrite || it.Action == ActRewrite || it.Action == ActCheck {
@@ -313,7 +296,7 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 				sc.Action, sc.Reason = ActSkip, "already_exported"
 			}
 		case ModeUpdateErrors:
-			if !active && !failures[manifest.FailureKey(ap.Asset.ID, role, manifest.KindSidecar)] {
+			if !active && !failures[key] {
 				sc.Action, sc.Reason = ActSkip, "no_error"
 			}
 		}
@@ -341,18 +324,13 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 		if sc.Action == ActSkip {
 			return
 		}
-		want := pathFn(primary.RelPath)
+		want := primary.RelPath + sc.Extension
 		if p.Alloc.used[PathKey(want)] && primary.Action == ActWrite {
 			sc.RelPath = want // reserved together with the media path
 		} else {
 			sc.RelPath, sc.Renamed = p.Alloc.Take(want, ap.Asset.ID, nil)
 		}
 	}
-	for _, ap := range p.Assets {
-		planSidecar(ap, ap.Sidecar, SidecarRole, SidecarPath)
-		planSidecar(ap, ap.SidecarXMP, SidecarXMPRole, SidecarXMPPath)
-	}
-
 	// Stats
 	for _, ap := range p.Assets {
 		p.Stats.Assets++
@@ -380,11 +358,11 @@ func Build(assets []*model.Asset, outputs []manifest.Output, failures map[string
 				p.Stats.Failed++
 			}
 		}
-		if ap.Sidecar != nil && ap.Sidecar.Action != ActSkip {
-			p.Stats.Sidecars++
-		}
-		if ap.SidecarXMP != nil && ap.SidecarXMP.Action != ActSkip {
-			p.Stats.Sidecars++
+		for _, sc := range ap.Sidecars {
+			planSidecar(ap, sc)
+			if sc.Action != ActSkip {
+				p.Stats.Sidecars++
+			}
 		}
 	}
 	return p

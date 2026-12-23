@@ -15,12 +15,7 @@ func (a *App) cmdUUID() *cobra.Command {
 	var filename bool
 	cmd := &cobra.Command{Use: "uuid", Short: "Print matching asset IDs, one per line", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, _, snap, err := a.loadSnapshot(cmd)
-			if err != nil {
-				return err
-			}
-			defer c.Close()
-			res, err := filters.Apply(snap, opts)
+			_, res, err := a.selected(cmd, opts, true)
 			if err != nil {
 				return err
 			}
@@ -62,41 +57,32 @@ func (a *App) reportPhotos(assets []*model.Asset, mode string, names, patterns [
 		}
 		seen[name] = true
 	}
-	jsonRows := make([]any, 0, len(assets))
-	var csvRows [][]string
-	for _, asset := range assets {
+	if mode != "json" && mode != "jsonl" {
+		return writeRows(a, "csv", names, assets, func(asset *model.Asset) []string {
+			fields := make([]string, len(ts))
+			for i, t := range ts {
+				fields[i] = t.Text(asset)
+			}
+			return fields
+		})
+	}
+	rows := make([]map[string]string, len(assets))
+	for j, asset := range assets {
 		row := map[string]string{}
 		for i, t := range ts {
 			row[names[i]] = t.Text(asset)
 		}
-		if mode == "json" || mode == "jsonl" {
-			jsonRows = append(jsonRows, row)
-			continue
-		}
-		fields := make([]string, len(names))
-		for i, key := range names {
-			fields[i] = row[key]
-		}
-		csvRows = append(csvRows, fields)
-	}
-	if mode == "json" {
-		return a.WriteJSON(jsonRows)
+		rows[j] = row
 	}
 	if mode == "jsonl" {
-		return a.writeJSONL(jsonRows)
+		return writeJSONL(a, rows)
 	}
-	return a.writeCSV(names, csvRows)
+	return a.WriteJSON(rows)
 }
 
-func optional(v *string) string {
-	if v == nil {
-		return ""
+func display[T any](value *T, missing string) string {
+	if value == nil {
+		return missing
 	}
-	return *v
-}
-func coordinate(v *float64) string {
-	if v == nil {
-		return ""
-	}
-	return fmt.Sprint(*v)
+	return fmt.Sprint(*value)
 }

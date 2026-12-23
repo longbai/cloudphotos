@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -32,8 +31,7 @@ type gallery struct {
 	closeIdle   func()
 	closeMedia  func()
 	mu          sync.Mutex
-	resources   map[string]model.Resource
-	albums      map[string][]string
+	resources   source.Originals
 	seenMarkers map[string]bool
 	seenInScan  map[string]bool
 }
@@ -117,40 +115,34 @@ func (g *gallery) ckQuery(ctx context.Context, payload map[string]any, dst any) 
 	return g.ckRecords(ctx, "query", payload, dst)
 }
 
-func (g *gallery) ckRecords(ctx context.Context, operation string, payload map[string]any, dst any) error {
-	body, err := json.Marshal(payload)
+func (g *gallery) ckRequest(ctx context.Context, path string, payload map[string]any, limit int64, dst any) error {
+	req := cloud.Request{
+		Client: g.http, Label: "iCloud CloudKit", Trusted: trustedHost,
+		URL:    strings.TrimRight(g.session.CKURL, "/") + ckPhotosPrefix + path,
+		Header: http.Header{"Accept": {"application/json"}},
+	}
+	webHeaders(req.Header, g.session.SetupURL)
+	if payload != nil {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		req.Method, req.Body = http.MethodPost, bytes.NewReader(body)
+		req.Query = url.Values{"remapEnums": {"true"}, "getCurrentSyncToken": {"true"}}
+		req.Header.Set("Content-Type", "text/plain")
+	}
+	req.Check = func(resp *http.Response) error {
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return apperr.New(apperr.Login, "iCloud session expired or unauthorized (HTTP %d); run 'apple auth login'", resp.StatusCode)
+		}
+		return nil
+	}
+	resp, err := req.Do(ctx)
 	if err != nil {
 		return err
 	}
-	rawURL := strings.TrimRight(g.session.CKURL, "/") + ckPhotosPrefix + "/records/" + operation + "?remapEnums=true&getCurrentSyncToken=true"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
-	if err != nil || !trustedHost(req.URL) {
-		return errors.New("invalid CloudKit query URL")
-	}
-	req.Header.Set("Content-Type", "text/plain")
-	req.Header.Set("Accept", "application/json")
-	webHeaders(req.Header, g.session.SetupURL)
-	resp, err := g.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return &cloud.TempError{Msg: "iCloud CloudKit request failed"}
-	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return apperr.New(apperr.Login, "iCloud session expired or unauthorized (HTTP %d); run 'apple auth login'", resp.StatusCode)
-	}
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return &cloud.TempError{
-			Msg:        fmt.Sprintf("iCloud CloudKit HTTP %d", resp.StatusCode),
-			RetryDelay: cloud.ParseRetryAfter(resp.Header.Get("Retry-After")),
-		}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("iCloud CloudKit HTTP %d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return &cloud.TempError{Msg: "incomplete iCloud CloudKit response"}
 	}
@@ -160,33 +152,18 @@ func (g *gallery) ckRecords(ctx context.Context, operation string, payload map[s
 	return nil
 }
 
+func (g *gallery) ckRecords(ctx context.Context, operation string, payload map[string]any, dst any) error {
+	return g.ckRequest(ctx, "/records/"+operation, payload, 32<<20, dst)
+}
+
 func (g *gallery) check(ctx context.Context) error {
 	var resp struct {
 		Zones []json.RawMessage `json:"zones"`
 	}
-	rawURL := strings.TrimRight(g.session.CKURL, "/") + ckPhotosPrefix + "/zones/list"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil || !trustedHost(req.URL) {
-		return errors.New("invalid CloudKit zones URL")
+	if err := g.ckRequest(ctx, "/zones/list", nil, 4<<20, &resp); err != nil {
+		return err
 	}
-	req.Header.Set("Accept", "application/json")
-	webHeaders(req.Header, g.session.SetupURL)
-	r, err := g.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return errors.New("iCloud session check failed")
-	}
-	defer r.Body.Close()
-	if r.StatusCode == http.StatusUnauthorized || r.StatusCode == http.StatusForbidden {
-		return apperr.New(apperr.Login, "iCloud session expired; run 'apple auth login'")
-	}
-	if r.StatusCode != http.StatusOK {
-		return fmt.Errorf("iCloud session check HTTP %d", r.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-	if err != nil || json.Unmarshal(data, &resp) != nil || resp.Zones == nil {
+	if resp.Zones == nil {
 		return errors.New("invalid iCloud zones response")
 	}
 	return nil
@@ -337,7 +314,7 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 	g.mu.Lock()
 	if cursor == "" {
 		g.resources = make(map[string]model.Resource)
-		g.albums = make(map[string][]string)
+
 		g.seenMarkers = make(map[string]bool)
 		g.seenInScan = make(map[string]bool)
 	}
@@ -450,12 +427,8 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 	return out, next, nil
 }
 
-func (g *gallery) ListResources(_ context.Context, id string) ([]model.Resource, error) {
+func (g *gallery) ListResources(ctx context.Context, id string) ([]model.Resource, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	r, ok := g.resources[id]
-	if !ok {
-		return nil, source.ErrNotFound
-	}
-	return []model.Resource{r}, nil
+	return g.resources.ListResources(ctx, id)
 }

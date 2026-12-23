@@ -207,3 +207,13 @@ type RevisionClient interface {
 	Revision(context.Context) (string, error)
 	ListedRevision() string
 }
+
+// Originals indexes providers that expose one original per asset.
+type Originals map[string]model.Resource
+
+func (m Originals) ListResources(_ context.Context, id string) ([]model.Resource, error) {
+	if r, ok := m[id]; ok {
+		return []model.Resource{r}, nil
+	}
+	return nil, ErrNotFound
+}

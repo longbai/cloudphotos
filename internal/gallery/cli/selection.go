@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"strings"
 
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/longbai/cloudphotos/internal/gallery/catalog"
 	"github.com/longbai/cloudphotos/internal/gallery/filters"
 	"github.com/spf13/cobra"
 )
@@ -115,4 +117,18 @@ func (a *App) selectionFlags(cmd *cobra.Command, o *filters.Options) {
 		}
 		return nil
 	}
+}
+
+func (a *App) selected(cmd *cobra.Command, opts filters.Options, mute bool) (*catalog.Snapshot, *filters.Result, error) {
+	snap, err := a.snapshot(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := filters.Apply(snap, opts)
+	if err == nil && !mute {
+		for _, note := range res.Notes {
+			fmt.Fprintln(a.Err, "note:", note)
+		}
+	}
+	return snap, res, err
 }

@@ -286,7 +286,7 @@ func TestMediaDenialHitCode(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 		fmt.Fprint(w, `{"error_code":31326,"error_msg":"private text, hitcode:119"}`)
 	}))
-	_, err := c.get(t.Context(), pcs+"file", nil, "bytes=0-131071", userAgent)
+	_, err := c.request(pcsFile, nil, userAgent).Open(t.Context(), 262144, 0, 131072)
 	if err == nil || apperr.Code(err) == apperr.Login || !strings.Contains(err.Error(), "hitcode 119") || strings.Contains(err.Error(), "private text") {
 		t.Fatal("expected only numeric denial details")
 	}

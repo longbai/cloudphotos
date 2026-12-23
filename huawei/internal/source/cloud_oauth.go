@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 )
 
@@ -34,18 +35,11 @@ func oauthStep(ctx context.Context, client *http.Client, page *url.URL, action s
 			params.Set(k, v)
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/oauth2/ajax/"+action+"?"+params.Encode(), strings.NewReader(page.RawQuery))
-	if err != nil {
-		return nil, apperr.New(apperr.Login, "invalid OAuth request")
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("interfaceVersion", "v3")
-	req.Header.Set("fromLoginAuth", "false")
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", page.String())
 	cp := *client
 	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := cp.Do(req)
+	req := cloud.Request{Client: &cp, Label: "Huawei OAuth", Method: http.MethodPost, URL: origin + "/oauth2/ajax/" + action, Query: params, Body: strings.NewReader(page.RawQuery),
+		Header: http.Header{"Content-Type": {"application/x-www-form-urlencoded"}, "interfaceVersion": {"v3"}, "fromLoginAuth": {"false"}, "Origin": {origin}, "Referer": {page.String()}}}
+	resp, err := req.Send(ctx)
 	if err != nil {
 		return nil, apperr.New(apperr.Login, "Huawei OAuth %s request failed", action)
 	}
@@ -91,11 +85,8 @@ func completeOAuth(ctx context.Context, client *http.Client, page *url.URL) erro
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, next.String(), nil)
-		if err != nil {
-			return apperr.New(apperr.Login, "invalid Huawei OAuth navigation")
-		}
-		resp, err := client.Do(req)
+		req := cloud.Request{Client: client, Label: "Huawei OAuth navigation", URL: next.String()}
+		resp, err := req.Send(ctx)
 		if err != nil {
 			return apperr.New(apperr.Login, "Huawei OAuth navigation failed after %s", stage)
 		}
