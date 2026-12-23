@@ -56,7 +56,8 @@ func TestSRPRoundTrip(t *testing.T) {
 			K := hashAll(padN(S))
 
 			hN := hashAll(padN(srpN))
-			hG := hashAll(srpG.Bytes())
+			// Encode the 2048-bit group's generator independently of client padding.
+			hG := hashAll(srpG.FillBytes(make([]byte, 256)))
 			hI := hashAll([]byte("user@example.com"))
 			wantM1 := hashAll(xorBytes(hN, hG), hI, salt, padN(A), padN(B), K)
 			wantM2 := hashAll(padN(A), wantM1, K)

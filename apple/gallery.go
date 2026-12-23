@@ -114,19 +114,22 @@ func (g *gallery) Capabilities(context.Context) (model.Capabilities, error) {
 }
 
 func (g *gallery) ckQuery(ctx context.Context, payload map[string]any, dst any) error {
+	return g.ckRecords(ctx, "query", payload, dst)
+}
+
+func (g *gallery) ckRecords(ctx context.Context, operation string, payload map[string]any, dst any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	rawURL := strings.TrimRight(g.session.CKURL, "/") + ckPhotosPrefix + "/records/query?remapEnums=true&getCurrentSyncToken=true"
+	rawURL := strings.TrimRight(g.session.CKURL, "/") + ckPhotosPrefix + "/records/" + operation + "?remapEnums=true&getCurrentSyncToken=true"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil || !trustedHost(req.URL) {
 		return errors.New("invalid CloudKit query URL")
 	}
 	req.Header.Set("Content-Type", "text/plain")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Origin", "https://www.icloud.com")
-	req.Header.Set("Referer", "https://www.icloud.com/")
+	webHeaders(req.Header, g.session.SetupURL)
 	resp, err := g.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -167,8 +170,7 @@ func (g *gallery) check(ctx context.Context) error {
 		return errors.New("invalid CloudKit zones URL")
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Origin", "https://www.icloud.com")
-	req.Header.Set("Referer", "https://www.icloud.com/")
+	webHeaders(req.Header, g.session.SetupURL)
 	r, err := g.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -221,6 +223,16 @@ func (r ckRecord) str(name string) string {
 		return s
 	}
 	return ""
+}
+
+func (r ckRecord) masterID() string {
+	var ref struct {
+		RecordName string `json:"recordName"`
+	}
+	if json.Unmarshal(r.Fields["masterRef"].Value, &ref) == nil {
+		return ref.RecordName
+	}
+	return r.str("masterRef")
 }
 
 func (r ckRecord) int64(name string) (int64, bool) {
@@ -362,7 +374,7 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 		}
 		g.seenInScan[rec.RecordName] = true
 		master := rec
-		if masterRef := rec.str("masterRef"); masterRef != "" {
+		if masterRef := rec.masterID(); masterRef != "" {
 			if m, ok := masters[masterRef]; ok {
 				master = m
 			}

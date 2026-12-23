@@ -16,44 +16,63 @@ import (
 	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
 
-type mediaLinks struct {
-	original string
-	thumb    string
-	large    string
-}
-
-func (g *gallery) lookupLinks(ctx context.Context, id string) (mediaLinks, error) {
+func (g *gallery) lookupRecord(ctx context.Context, id, kind string) (ckRecord, error) {
 	var resp ckQueryResp
-	err := g.ckQuery(ctx, map[string]any{
-		"zoneID": map[string]string{"zoneName": "PrimarySync"},
-		"query": map[string]any{
-			"recordType": "CPLAsset",
-			"filterBy": []map[string]any{{
-				"fieldName":  "recordName",
-				"comparator": "EQUALS",
-				"fieldValue": map[string]string{"value": id},
-			}},
-		},
+	err := g.ckRecords(ctx, "lookup", map[string]any{
+		"zoneID":  map[string]string{"zoneName": "PrimarySync"},
+		"records": []map[string]string{{"recordName": id}},
 	}, &resp)
 	if err != nil {
-		return mediaLinks{}, err
+		return ckRecord{}, err
 	}
-	var links mediaLinks
-	for _, rec := range resp.Records {
-		if rec.RecordType == "CPLAsset" && rec.RecordName != id {
-			continue
-		}
-		if res, ok := rec.resource("resOriginalRes"); ok && links.original == "" {
-			links.original = res.DownloadURL
-		}
-		if res, ok := rec.resource("resJPEGThumbRes"); ok && links.thumb == "" {
-			links.thumb = res.DownloadURL
-		}
-		if res, ok := rec.resource("resJPEGMedRes"); ok && links.large == "" {
-			links.large = res.DownloadURL
+	for _, r := range resp.Records {
+		if r.RecordName == id && r.RecordType == kind {
+			return r, nil
 		}
 	}
-	return links, nil
+	return ckRecord{}, source.ErrNotFound
+}
+
+func (g *gallery) originalURL(ctx context.Context, id string) (string, error) {
+	asset, err := g.lookupRecord(ctx, id, "CPLAsset")
+	if err != nil {
+		return "", err
+	}
+	if ref := asset.masterID(); ref != "" {
+		master, err := g.lookupRecord(ctx, ref, "CPLMaster")
+		if err != nil {
+			return "", err
+		}
+		if res, ok := master.resource("resOriginalRes"); ok {
+			return res.DownloadURL, nil
+		}
+	}
+	if res, ok := asset.resource("resOriginalRes"); ok {
+		return res.DownloadURL, nil
+	}
+	return "", source.ErrNotFound
+}
+
+const maxPreviewBytes = 16 << 20
+
+func (g *gallery) thumbnailURL(ctx context.Context, id string) (string, error) {
+	asset, err := g.lookupRecord(ctx, id, "CPLAsset")
+	if err != nil {
+		return "", err
+	}
+	if res, ok := asset.resource("resJPEGThumbRes"); ok && res.Size <= maxPreviewBytes {
+		return res.DownloadURL, nil
+	}
+	if ref := asset.masterID(); ref != "" {
+		master, err := g.lookupRecord(ctx, ref, "CPLMaster")
+		if err != nil {
+			return "", err
+		}
+		if res, ok := master.resource("resJPEGThumbRes"); ok && res.Size <= maxPreviewBytes {
+			return res.DownloadURL, nil
+		}
+	}
+	return "", errors.New("iCloud thumbnail unavailable")
 }
 
 func (g *gallery) openURL(ctx context.Context, raw string, size, start, end int64) (io.ReadCloser, error) {
@@ -110,12 +129,9 @@ func (g *gallery) OpenStream(ctx context.Context, r model.Resource, offset int64
 	if r.Size >= 0 && offset == r.Size {
 		return io.NopCloser(bytes.NewReader(nil)), nil
 	}
-	links, err := g.lookupLinks(ctx, r.Locator)
+	original, err := g.originalURL(ctx, r.Locator)
 	if err != nil {
 		return nil, err
-	}
-	if links.original == "" {
-		return nil, source.ErrNotFound
 	}
 	end := r.Size
 	if end < 0 {
@@ -124,7 +140,7 @@ func (g *gallery) OpenStream(ctx context.Context, r model.Resource, offset int64
 		}
 		end = 1<<62 - 1
 	}
-	return g.openURL(ctx, links.original, r.Size, offset, end)
+	return g.openURL(ctx, original, r.Size, offset, end)
 }
 
 func (g *gallery) ReadMetadataBatch(ctx context.Context, rs []model.Resource, workers int) []source.MetadataReading {
@@ -134,15 +150,12 @@ func (g *gallery) ReadMetadataBatch(ctx context.Context, rs []model.Resource, wo
 		if r.Size <= 0 {
 			return source.MetadataReading{Err: errors.New("unknown iCloud media size")}
 		}
-		links, err := g.lookupLinks(ctx, r.Locator)
+		original, err := g.originalURL(ctx, r.Locator)
 		if err != nil {
 			return source.MetadataReading{Err: err}
 		}
-		if links.original == "" {
-			return source.MetadataReading{Err: source.ErrNotFound}
-		}
 		return source.ReadMetadata(r, func(start, n int64) ([]byte, error) {
-			rc, err := g.openURL(ctx, links.original, r.Size, start, start+n)
+			rc, err := g.openURL(ctx, original, r.Size, start, start+n)
 			if err != nil {
 				return nil, err
 			}
@@ -154,13 +167,14 @@ func (g *gallery) ReadMetadataBatch(ctx context.Context, rs []model.Resource, wo
 	})
 }
 
-func (g *gallery) Previews(ctx context.Context, rs []model.Resource, large bool) ([]cloud.Preview, error) {
+// Previews uses the cloud thumbnail for both preview sizes.
+func (g *gallery) Previews(ctx context.Context, rs []model.Resource, _ bool) ([]cloud.Preview, error) {
 	out := make([]cloud.Preview, len(rs))
 	for i, r := range rs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := g.preview(ctx, r, large)
+		data, err := g.preview(ctx, r)
 		if apperr.Code(err) == apperr.Login {
 			return nil, err
 		}
@@ -169,22 +183,15 @@ func (g *gallery) Previews(ctx context.Context, rs []model.Resource, large bool)
 	return out, nil
 }
 
-func (g *gallery) preview(ctx context.Context, r model.Resource, large bool) ([]byte, error) {
+func (g *gallery) preview(ctx context.Context, r model.Resource) ([]byte, error) {
 	if g.key == "" || r.SourceKey != g.key || r.Locator == "" {
 		return nil, errors.New("invalid iCloud resource")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	links, err := g.lookupLinks(ctx, r.Locator)
+	target, err := g.thumbnailURL(ctx, r.Locator)
 	if err != nil {
 		return nil, err
-	}
-	target := links.thumb
-	if large && links.large != "" {
-		target = links.large
-	}
-	if target == "" {
-		return nil, errors.New("iCloud preview unavailable for this size")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil || !trustedHost(req.URL) {
@@ -201,5 +208,5 @@ func (g *gallery) preview(ctx context.Context, r model.Resource, large bool) ([]
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("iCloud preview HTTP %d", resp.StatusCode)
 	}
-	return cloud.ReadJPEG(resp.Body, 16<<20, 32e6)
+	return cloud.ReadJPEG(resp.Body, maxPreviewBytes, 32e6)
 }

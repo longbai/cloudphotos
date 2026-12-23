@@ -1,6 +1,7 @@
 package apple
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -59,6 +60,8 @@ func TestTrustedHost(t *testing.T) {
 		"https://setup.icloud.com/setup/ws/1/accountLogin",
 		"https://setup.icloud.com.cn/setup/ws/1/accountLogin",
 		"https://p123-ckdatabasews.icloud.com/database/1",
+		"https://p123-ckdatabasews.icloud.com:443/",
+		"https://p123-ckdatabasews.icloud.com.cn:443/",
 		"https://cvws.icloud-content.com/S/abc",
 		"https://cvws.icloud-content.com.cn/S/abc",
 	}
@@ -72,6 +75,10 @@ func TestTrustedHost(t *testing.T) {
 		"http://idmsa.apple.com/a",
 		"https://user:pass@idmsa.apple.com/a",
 		"https://idmsa.apple.com:8443/a",
+		"https://p123-ckdatabasews.icloud.com:80/",
+		"https://p123-ckdatabasews.icloud.com.evil.example:443/",
+		"https://p123-ckdatabasews.icloud.com@evil.example:443/",
+		"http://p123-ckdatabasews.icloud.com:443/",
 		"https://evil.example.com/a",
 		"https://noticloud.com/a",
 	}
@@ -83,11 +90,57 @@ func TestTrustedHost(t *testing.T) {
 	}
 }
 
+func TestSMSVerification(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("APPLE_2FA_CODE", "")
+	for _, status := range []int{200, 429} {
+		var calls []string
+		rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			path := strings.TrimPrefix(r.URL.Path, "/appleauth/auth")
+			calls = append(calls, r.Method+path)
+			switch path {
+			case "":
+				return jsonResp(200, nil, map[string]any{"trustedPhoneNumbers": []trustedPhone{{ID: 7}}}), nil
+			case "/verify/phone", "/verify/phone/securitycode":
+				var body struct {
+					PhoneNumber  trustedPhone
+					Mode         string
+					SecurityCode struct{ Code string }
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body.PhoneNumber.ID != 7 || body.Mode != "sms" {
+					t.Fatal("invalid SMS payload")
+				}
+				if path == "/verify/phone" {
+					return jsonResp(status, nil, nil), nil
+				}
+				if body.SecurityCode.Code != "012345" {
+					t.Fatal("invalid SMS code")
+				}
+			case "/2sv/trust":
+			default:
+				t.Fatal("unexpected path")
+			}
+			return jsonResp(204, nil, nil), nil
+		})
+		a := newAuthClient(rt, defaultEndpoints(false), "test")
+		err := a.handle2FA(context.Background(), bufio.NewReader(strings.NewReader("sms\n012345\n")), io.Discard)
+		a.closeIdle()
+		want := "GET GET PUT/verify/phone"
+		if status == 200 {
+			want += " POST/verify/phone/securitycode GET/2sv/trust"
+		}
+		if (err == nil) != (status == 200) || strings.Join(calls, " ") != want {
+			t.Fatalf("calls %v, error %v", calls, err)
+		}
+	}
+}
+
 func TestLogin2FAAndLogout(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPLE_2FA_CODE", "123456")
+	expectTrust := false
 
 	var (
 		dsid       = "100001"
@@ -103,7 +156,19 @@ func TestLogin2FAAndLogout(t *testing.T) {
 		switch r.URL.Host {
 		case "idmsa.apple.com":
 			switch r.URL.Path {
+			case "/appleauth/auth/authorize/signin":
+				q := r.URL.Query()
+				if r.Method != "GET" || q.Get("state") == "" || q.Get("frame_id") != q.Get("state") || q.Get("client_id") != widgetKey {
+					t.Fatal("invalid authorization context")
+				}
+				h := make(http.Header)
+				h.Set("scnt", "initial")
+				h.Set("Set-Cookie", "bootstrap=yes; Secure; Path=/")
+				return jsonResp(200, h, nil), nil
 			case "/appleauth/auth/signin/init":
+				if _, err := r.Cookie("bootstrap"); err != nil || r.Header.Get("scnt") != "initial" {
+					t.Fatal("missing authorization state")
+				}
 				h := make(http.Header)
 				h.Set("X-Apple-ID-Session-Id", "sess-1")
 				h.Set("scnt", "scnt-1")
@@ -115,10 +180,20 @@ func TestLogin2FAAndLogout(t *testing.T) {
 					"c":         "c-token",
 				}), nil
 			case "/appleauth/auth/signin/complete":
+				var login struct{ TrustTokens []string }
+				if json.NewDecoder(r.Body).Decode(&login) != nil || (len(login.TrustTokens) > 0) != expectTrust || (expectTrust && login.TrustTokens[0] != "trust-1") {
+					t.Fatal("unexpected sign-in trust token binding")
+				}
 				h := make(http.Header)
 				h.Set("X-Apple-Session-Token", "sess-token-1")
+				if expectTrust {
+					return jsonResp(http.StatusOK, h, nil), nil
+				}
 				return jsonResp(http.StatusConflict, h, map[string]any{"authType": "hsa2"}), nil
 			case "/appleauth/auth/verify/trusteddevice/securitycode":
+				if r.Header.Get("X-Apple-ID-Session-Id") != "sess-1" {
+					t.Fatal("lost verification session ID")
+				}
 				sawVerify = true
 				return jsonResp(http.StatusNoContent, nil, nil), nil
 			case "/appleauth/auth/2sv/trust":
@@ -129,13 +204,17 @@ func TestLogin2FAAndLogout(t *testing.T) {
 			}
 		case "setup.icloud.com":
 			if r.URL.Path == "/setup/ws/1/accountLogin" {
+				var payload map[string]any
+				if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["dsWebAuthToken"] != "sess-token-1" {
+					t.Fatal("missing web token")
+				}
 				h := make(http.Header)
 				h.Add("Set-Cookie", "X-APPLE-WEBAUTH-TOKEN=tok; Domain=.icloud.com; Path=/; Secure")
 				return jsonResp(http.StatusOK, h, map[string]any{
 					"dsInfo": map[string]any{"dsid": dsid},
 					"webservices": map[string]any{
 						"ckdatabasews": map[string]any{
-							"url": "https://p123-ckdatabasews.icloud.com",
+							"url": "https://p123-ckdatabasews.icloud.com:443/",
 						},
 					},
 				}), nil
@@ -180,7 +259,7 @@ func TestLogin2FAAndLogout(t *testing.T) {
 								"recordType":      "CPLAsset",
 								"recordChangeTag": "atag-1",
 								"fields": map[string]any{
-									"masterRef":   map[string]any{"value": "master-1"},
+									"masterRef":   map[string]any{"value": map[string]string{"recordName": "master-1"}},
 									"assetDate":   map[string]any{"value": 1700000000000},
 									"isFavorite":  map[string]any{"value": 1},
 									"locationEnc": map[string]any{"value": base64.StdEncoding.EncodeToString(loc)},
@@ -188,20 +267,28 @@ func TestLogin2FAAndLogout(t *testing.T) {
 							},
 						},
 					}), nil
-				case "CPLAsset":
-					return jsonResp(http.StatusOK, nil, map[string]any{
-						"records": []any{
-							map[string]any{
-								"recordName": "asset-1",
-								"recordType": "CPLAsset",
-								"fields": map[string]any{
-									"resOriginalRes":  map[string]any{"value": map[string]any{"downloadURL": "https://cvws.icloud-content.com/orig/1", "size": len(mediaData)}},
-									"resJPEGThumbRes": map[string]any{"value": map[string]any{"downloadURL": "https://cvws.icloud-content.com/thumb/1", "size": len(thumbJPEG)}},
-								},
-							},
-						},
-					}), nil
+
 				}
+			}
+			if r.URL.Path == ckPhotosPrefix+"/records/lookup" {
+				var req struct{ Records []struct{ RecordName string } }
+				if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Records) != 1 {
+					t.Fatal("invalid lookup")
+				}
+				id := req.Records[0].RecordName
+				var records []any
+				switch id {
+				case "asset-1":
+					records = append(records, map[string]any{"recordName": id, "recordType": "CPLAsset", "fields": map[string]any{
+						"masterRef": map[string]any{"value": map[string]string{"recordName": "master-1"}},
+					}})
+				case "master-1":
+					records = append(records, map[string]any{"recordName": id, "recordType": "CPLMaster", "fields": map[string]any{
+						"resOriginalRes":  map[string]any{"value": map[string]any{"downloadURL": "https://cvws.icloud-content.com/orig/1", "size": len(mediaData)}},
+						"resJPEGThumbRes": map[string]any{"value": map[string]any{"downloadURL": "https://cvws.icloud-content.com/thumb/1", "size": len(thumbJPEG)}},
+					}})
+				}
+				return jsonResp(http.StatusOK, nil, map[string]any{"records": records}), nil
 			}
 		case "cvws.icloud-content.com":
 			if r.URL.Path == "/orig/1" {
@@ -253,6 +340,15 @@ func TestLogin2FAAndLogout(t *testing.T) {
 		t.Fatalf("expected 0600 permissions, got %o", info.Mode().Perm())
 	}
 
+	// A trusted account may sign in again without another challenge.
+	expectTrust = true
+	sawVerify = false
+	cmd = command(&out, &errBuf, rt, strings.NewReader("pw\n"), defaultEndpoints(false))
+	cmd.SetArgs([]string{"--config-dir", cfgDir, "auth", "login", "--apple-id", "user@example.com", "--password-stdin", "--skip-scan"})
+	if err := cmd.Execute(); err != nil || sawVerify {
+		t.Fatalf("trusted sign-in repeated verification: %v", err)
+	}
+	expectTrust = false
 	// Account mismatch must fail with apperr.Mismatch.
 	dsid = "999999"
 	cmd = command(&out, &errBuf, rt, strings.NewReader("pw\n"), defaultEndpoints(false))
@@ -396,5 +492,30 @@ func TestPaginationStallAndIgnoredRange(t *testing.T) {
 	}
 	if _, err := g.openURL(context.Background(), "https://cvws.icloud-content.com/redirect", 10, 0, 10); err == nil {
 		t.Fatal("expected error on untrusted redirect")
+	}
+}
+
+func TestInitFailureBeforePassword(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/appleauth/auth/authorize/signin":
+			return jsonResp(200, nil, nil), nil
+		case "/appleauth/auth/signin/init":
+			return jsonResp(400, nil, map[string]any{"serviceErrors": []map[string]string{{"code": "-12345", "message": "private"}}}), nil
+		default:
+			t.Fatal("unexpected authentication request")
+		}
+		return nil, io.EOF
+	})
+	a := newAuthClient(rt, defaultEndpoints(false), "test")
+	var out strings.Builder
+	input := strings.NewReader("unread\n")
+	_, err := a.login(t.Context(), loginOpts{in: input, out: &out, appleID: "test@example.com"})
+	if err == nil || err.Error() != "Apple SRP init failed (HTTP 400, Apple error -12345)" || out.Len() != 0 || input.Len() != 7 {
+		t.Fatal("unexpected init error or password prompt")
+	}
+	if serviceCode(json.RawMessage(`"private"`)) != "" {
+		t.Fatal("unsafe service code")
 	}
 }

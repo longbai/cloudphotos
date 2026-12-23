@@ -126,7 +126,8 @@ func (c *srpClient) computeProofs(password, protocol string, salt, serverB []byt
 	K := hashAll(padN(S))
 
 	hN := hashAll(padN(srpN))
-	hG := hashAll(srpG.Bytes())
+	// iCloud hashes the generator at the modulus width in the M1 proof.
+	hG := hashAll(padN(srpG))
 	hI := hashAll([]byte(c.user))
 	m1 = hashAll(xorBytes(hN, hG), hI, salt, padN(c.A), padN(B), K)
 	m2 = hashAll(padN(c.A), m1, K)

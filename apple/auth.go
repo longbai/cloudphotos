@@ -9,17 +9,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/term"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/portpowered/go-icloud/pkg/dependencies/bridge"
 )
 
 const (
@@ -35,6 +38,7 @@ type session struct {
 	SetupURL   string         `json:"setup_url"`
 	ClientID   string         `json:"client_id"`
 	TrustToken string         `json:"trust_token,omitempty"`
+	LoginKey   string         `json:"login_key,omitempty"`
 	Cookies    []*http.Cookie `json:"cookies"`
 }
 
@@ -51,7 +55,7 @@ func (s session) key() string {
 }
 
 func trustedHost(u *url.URL) bool {
-	if u.Scheme != "https" || u.User != nil || u.Port() != "" {
+	if u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
 		return false
 	}
 	h := strings.ToLower(u.Hostname())
@@ -65,6 +69,15 @@ func trustedHost(u *url.URL) bool {
 type authEndpoints struct {
 	authBase  string
 	setupBase string
+}
+
+func webHeaders(h http.Header, setup string) {
+	origin := "https://www.icloud.com"
+	if setup == setupChina {
+		origin += ".cn"
+	}
+	h.Set("Origin", origin)
+	h.Set("Referer", origin+"/")
 }
 
 func defaultEndpoints(china bool) authEndpoints {
@@ -82,16 +95,21 @@ type loginOpts struct {
 	in            io.Reader
 	out           io.Writer
 	ep            authEndpoints
+	previous      session
 }
 
 type authClient struct {
-	http       *http.Client
-	closeIdle  func()
-	ep         authEndpoints
-	clientID   string
-	sessionID  string
-	scnt       string
-	trustToken string
+	terminal       *os.File
+	openSocket     bridge.OpenSocket
+	http           *http.Client
+	closeIdle      func()
+	ep             authEndpoints
+	clientID       string
+	sessionID      string
+	sessionToken   string
+	accountCountry string
+	scnt           string
+	trustToken     string
 }
 
 func newAuthClient(rt http.RoundTripper, ep authEndpoints, clientID string) *authClient {
@@ -101,14 +119,19 @@ func newAuthClient(rt http.RoundTripper, ep authEndpoints, clientID string) *aut
 		clientID = "auth-" + uuid.NewString()
 	}
 	return &authClient{
-		ep:        ep,
-		clientID:  clientID,
-		closeIdle: closeIdle,
+		openSocket: openAppleSocket,
+		ep:         ep,
+		clientID:   clientID,
+		closeIdle:  closeIdle,
 		http: &http.Client{
 			Transport: tr,
 			Jar:       jar,
 			Timeout:   45 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if via[0].URL.Path == "/setup/ws/1/accountLogin" {
+					// Resolve only known regional endpoints and preserve POST.
+					return http.ErrUseLastResponse
+				}
 				if len(via) >= 6 || !trustedHost(req.URL) {
 					return errors.New("unexpected Apple redirect")
 				}
@@ -119,6 +142,7 @@ func newAuthClient(rt http.RoundTripper, ep authEndpoints, clientID string) *aut
 }
 
 func (a *authClient) authHeaders(h http.Header) {
+	h.Set("User-Agent", authAgent)
 	h.Set("Accept", "application/json")
 	h.Set("Content-Type", "application/json")
 	h.Set("X-Apple-Widget-Key", widgetKey)
@@ -128,6 +152,9 @@ func (a *authClient) authHeaders(h http.Header) {
 	h.Set("X-Apple-OAuth-Response-Mode", "web_message")
 	h.Set("X-Apple-Domain-Id", "39")
 	h.Set("X-Apple-Frame-Id", a.clientID)
+	h.Set("X-Apple-OAuth-State", a.clientID)
+	h.Set("X-Apple-OAuth-Redirect-URI", "https://www.icloud.com")
+	h.Set("X-Apple-OAuth-Require-Grant-Code", "true")
 	h.Set("Origin", "https://www.icloud.com")
 	h.Set("Referer", "https://www.icloud.com/")
 	if a.sessionID != "" {
@@ -162,6 +189,12 @@ func (a *authClient) doJSON(ctx context.Context, method, rawURL string, body any
 		return 0, errors.New("Apple sign-in network request failed")
 	}
 	defer resp.Body.Close()
+	if acct, ok := dst.(*accountResponse); ok {
+		acct.location = resp.Header.Get("Location")
+	}
+	if v := resp.Header.Get("X-Apple-ID-Account-Country"); v != "" {
+		a.accountCountry = v
+	}
 	if v := resp.Header.Get("X-Apple-ID-Session-Id"); v != "" {
 		a.sessionID = v
 	}
@@ -169,7 +202,7 @@ func (a *authClient) doJSON(ctx context.Context, method, rawURL string, body any
 		a.scnt = v
 	}
 	if v := resp.Header.Get("X-Apple-Session-Token"); v != "" {
-		a.sessionID = v
+		a.sessionToken = v
 	}
 	if v := resp.Header.Get("X-Apple-TwoSV-Trust-Token"); v != "" {
 		a.trustToken = v
@@ -179,11 +212,59 @@ func (a *authClient) doJSON(ctx context.Context, method, rawURL string, body any
 		if err != nil {
 			return resp.StatusCode, errors.New("failed to read Apple sign-in response")
 		}
-		if len(bytes.TrimSpace(data)) > 0 {
+		if page, ok := dst.(*[]byte); ok {
+			*page = data
+		} else if len(bytes.TrimSpace(data)) > 0 {
 			_ = json.Unmarshal(data, dst)
 		}
 	}
 	return resp.StatusCode, nil
+}
+
+func (a *authClient) authorize(ctx context.Context) error {
+	params := url.Values{
+		"frame_id": {a.clientID}, "iframeid": {a.clientID}, "state": {a.clientID},
+		"client_id": {widgetKey}, "skVersion": {"7"}, "authVersion": {"latest"},
+		"response_type": {"code"}, "response_mode": {"web_message"}, "redirect_uri": {"https://www.icloud.com"},
+	}
+	status, err := a.doJSON(ctx, http.MethodGet, a.ep.authBase+"/appleauth/auth/authorize/signin?"+params.Encode(), nil, func(h http.Header) {
+		h.Set("User-Agent", authAgent)
+		h.Set("Accept", "text/html")
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("Apple sign-in initialization failed (HTTP %d)", status)
+	}
+	return nil
+}
+
+// Only expose numeric service codes. Messages can contain account details.
+func serviceCode(raw json.RawMessage) string {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		value = string(raw)
+	}
+	n, err := strconv.ParseInt(value, 10, 32)
+	if err != nil || n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", Apple error %d", n)
+}
+
+func (a *authClient) readSecret(br *bufio.Reader, out io.Writer) (string, error) {
+	if a.terminal != nil {
+		b, err := term.ReadPassword(int(a.terminal.Fd()))
+		fmt.Fprintln(out)
+		defer clear(b)
+		return string(b), err
+	}
+	line, err := br.ReadString('\n')
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return strings.TrimRight(line, "\r\n"), err
 }
 
 func (a *authClient) login(ctx context.Context, opts loginOpts) (session, error) {
@@ -205,35 +286,31 @@ func (a *authClient) login(ctx context.Context, opts loginOpts) (session, error)
 	if appleID == "" {
 		return session{}, errors.New("Apple ID is required")
 	}
-	var password string
-	if opts.passwordStdin {
-		line, err := br.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return session{}, err
-		}
-		password = strings.TrimRight(line, "\r\n")
-	} else {
-		fmt.Fprint(opts.out, "Password (input via --password-stdin recommended): ")
-		line, err := br.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return session{}, err
-		}
-		password = strings.TrimRight(line, "\r\n")
+	loginKey := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(appleID))))
+	if old := opts.previous; old.LoginKey == loginKey && old.SetupURL == a.ep.setupBase && old.TrustToken != "" {
+		a.clientID = old.ClientID
+		a.trustToken = old.TrustToken
 	}
-	if password == "" {
-		return session{}, errors.New("password is required")
+	if f, ok := reader.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		a.terminal = f
 	}
-
+	if err := a.authorize(ctx); err != nil {
+		return session{}, err
+	}
 	srp, err := newSRPClient(appleID)
 	if err != nil {
 		return session{}, err
 	}
 	var initResp struct {
-		Iteration int    `json:"iteration"`
-		Salt      string `json:"salt"`
-		Protocol  string `json:"protocol"`
-		B         string `json:"b"`
-		C         string `json:"c"`
+		ServiceErrors []struct {
+			Code json.RawMessage `json:"code"`
+		} `json:"serviceErrors"`
+		ErrorCode json.RawMessage `json:"errorCode"`
+		Iteration int             `json:"iteration"`
+		Salt      string          `json:"salt"`
+		Protocol  string          `json:"protocol"`
+		B         string          `json:"b"`
+		C         string          `json:"c"`
 	}
 	initBody := map[string]any{
 		"a":           base64.StdEncoding.EncodeToString(srp.publicBytes()),
@@ -245,7 +322,11 @@ func (a *authClient) login(ctx context.Context, opts loginOpts) (session, error)
 		return session{}, err
 	}
 	if status != http.StatusOK || initResp.Salt == "" || initResp.B == "" || initResp.C == "" {
-		return session{}, fmt.Errorf("Apple SRP init failed (HTTP %d)", status)
+		code := initResp.ErrorCode
+		if len(initResp.ServiceErrors) > 0 {
+			code = initResp.ServiceErrors[0].Code
+		}
+		return session{}, fmt.Errorf("Apple SRP init failed (HTTP %d%s)", status, serviceCode(code))
 	}
 	salt, err := base64.StdEncoding.DecodeString(initResp.Salt)
 	if err != nil {
@@ -254,6 +335,16 @@ func (a *authClient) login(ctx context.Context, opts loginOpts) (session, error)
 	serverB, err := base64.StdEncoding.DecodeString(initResp.B)
 	if err != nil {
 		return session{}, errors.New("invalid SRP challenge from Apple")
+	}
+	if !opts.passwordStdin || a.terminal != nil {
+		fmt.Fprint(opts.out, "Password: ")
+	}
+	password, err := a.readSecret(br, opts.out)
+	if err != nil {
+		return session{}, err
+	}
+	if password == "" {
+		return session{}, errors.New("password is required")
 	}
 	m1, m2, err := srp.computeProofs(password, initResp.Protocol, salt, serverB, initResp.Iteration)
 	if err != nil {
@@ -266,6 +357,9 @@ func (a *authClient) login(ctx context.Context, opts loginOpts) (session, error)
 		"m2":          base64.StdEncoding.EncodeToString(m2),
 		"c":           initResp.C,
 	}
+	if a.trustToken != "" {
+		completeBody["trustTokens"] = []string{a.trustToken}
+	}
 	status, err = a.doJSON(ctx, http.MethodPost, a.ep.authBase+"/appleauth/auth/signin/complete?isRememberMeEnabled=true", completeBody, a.authHeaders, nil)
 	if err != nil {
 		return session{}, err
@@ -277,32 +371,119 @@ func (a *authClient) login(ctx context.Context, opts loginOpts) (session, error)
 	} else if status != http.StatusOK {
 		return session{}, fmt.Errorf("Apple sign-in rejected (HTTP %d)", status)
 	}
-	return a.accountLogin(ctx)
+	s, err := a.accountLogin(ctx)
+	s.LoginKey = loginKey
+	return s, err
+}
+
+type trustedPhone struct {
+	ID int `json:"id"`
+}
+
+func (a *authClient) requestSMS(ctx context.Context) (trustedPhone, error) {
+	var options struct {
+		Phone        trustedPhone   `json:"trustedPhoneNumber"`
+		Phones       []trustedPhone `json:"trustedPhoneNumbers"`
+		Verification struct {
+			Phone trustedPhone `json:"trustedPhoneNumber"`
+		} `json:"phoneNumberVerification"`
+	}
+	base := a.ep.authBase + "/appleauth/auth"
+	status, err := a.doJSON(ctx, http.MethodGet, base, nil, a.authHeaders, &options)
+	if err != nil {
+		return trustedPhone{}, err
+	}
+	if status != http.StatusOK {
+		return trustedPhone{}, fmt.Errorf("Apple verification options unavailable (HTTP %d)", status)
+	}
+	phone := options.Phone
+	if phone.ID == 0 {
+		phone = options.Verification.Phone
+	}
+	if phone.ID == 0 && len(options.Phones) == 1 {
+		phone = options.Phones[0]
+	}
+	if phone.ID <= 0 {
+		return trustedPhone{}, errors.New("Apple did not provide a unique default trusted phone for SMS")
+	}
+	body := map[string]any{"phoneNumber": phone, "mode": "sms"}
+	status, err = a.doJSON(ctx, http.MethodPut, base+"/verify/phone", body, a.authHeaders, nil)
+	if err != nil {
+		return trustedPhone{}, err
+	}
+	if status != http.StatusOK && status != http.StatusNoContent {
+		return trustedPhone{}, fmt.Errorf("Apple SMS request failed (HTTP %d)", status)
+	}
+	return phone, nil
 }
 
 func (a *authClient) handle2FA(ctx context.Context, br *bufio.Reader, out io.Writer) error {
+	path := "/appleauth/auth/verify/trusteddevice/securitycode"
+	body := make(map[string]any)
 	code := strings.TrimSpace(os.Getenv("APPLE_2FA_CODE"))
 	if code == "" {
-		fmt.Fprint(out, "Enter the 6-digit Apple two-factor verification code: ")
-		line, err := br.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		fmt.Fprintln(out, "Check your trusted Apple devices and allow this sign-in if prompted.")
+		device, err := a.startDevice(ctx)
+		if device != nil {
+			defer device.Close()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			fmt.Fprintln(out, "Warning:", err)
+		}
+		fmt.Fprint(out, "Enter the 6-digit Apple verification code or type sms to request a text on your default trusted phone: ")
+		line, err := a.readSecret(br, out)
+		if err != nil {
 			return err
 		}
 		code = strings.TrimSpace(line)
+		if strings.EqualFold(code, "sms") {
+			if device != nil {
+				device.Close()
+			}
+			phone, err := a.requestSMS(ctx)
+			if err != nil {
+				return err
+			}
+			path = "/appleauth/auth/verify/phone/securitycode"
+			body["phoneNumber"], body["mode"] = phone, "sms"
+			fmt.Fprint(out, "Enter the 6-digit SMS code: ")
+			line, err = a.readSecret(br, out)
+			if err != nil {
+				return err
+			}
+			code = strings.TrimSpace(line)
+		} else if device != nil {
+			if !validCode(code) {
+				return errors.New("expected a 6-digit Apple verification code")
+			}
+			verified, err := device.VerifyCode(ctx, code)
+			if err != nil || !verified {
+				return errors.New("Apple trusted-device verification failed")
+			}
+			return a.trust(ctx)
+		}
 	}
-	if len(code) != 6 {
+	if !validCode(code) {
 		return errors.New("expected a 6-digit Apple verification code")
 	}
-	status, err := a.doJSON(ctx, http.MethodPost, a.ep.authBase+"/appleauth/auth/verify/trusteddevice/securitycode", map[string]any{
-		"securityCode": map[string]string{"code": code},
-	}, a.authHeaders, nil)
+	body["securityCode"] = map[string]string{"code": code}
+	status, err := a.doJSON(ctx, http.MethodPost, a.ep.authBase+path, body, a.authHeaders, nil)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusOK && status != http.StatusNoContent {
 		return fmt.Errorf("Apple 2FA verification failed (HTTP %d)", status)
 	}
-	status, err = a.doJSON(ctx, http.MethodGet, a.ep.authBase+"/appleauth/auth/2sv/trust", nil, a.authHeaders, nil)
+	return a.trust(ctx)
+}
+
+func validCode(code string) bool { return len(code) == 6 && strings.Trim(code, "0123456789") == "" }
+
+func (a *authClient) trust(ctx context.Context) error {
+	status, err := a.doJSON(ctx, http.MethodGet, a.ep.authBase+"/appleauth/auth/2sv/trust", nil, a.authHeaders, nil)
 	if err != nil {
 		return err
 	}
@@ -312,36 +493,79 @@ func (a *authClient) handle2FA(ctx context.Context, br *bufio.Reader, out io.Wri
 	return nil
 }
 
-func (a *authClient) accountLogin(ctx context.Context) (session, error) {
-	var acct struct {
-		DSInfo struct {
-			DSID string `json:"dsid"`
-		} `json:"dsInfo"`
-		WebServices struct {
-			CKDatabaseWS struct {
-				URL string `json:"url"`
-			} `json:"ckdatabasews"`
-		} `json:"webservices"`
+type accountResponse struct {
+	Domain   string `json:"domainToUse"`
+	location string
+	DSInfo   struct {
+		DSID string `json:"dsid"`
+	} `json:"dsInfo"`
+	WebServices struct {
+		CKDatabaseWS struct {
+			URL string `json:"url"`
+		} `json:"ckdatabasews"`
+	} `json:"webservices"`
+}
+
+func (r accountResponse) region() string {
+	target := ""
+	switch strings.ToLower(strings.TrimSpace(r.Domain)) {
+	case "icloud.com":
+		target = setupGlobal
+	case "icloud.com.cn":
+		target = setupChina
+	case "":
+	default:
+		return ""
 	}
+	if r.location != "" {
+		u, err := url.Parse(r.location)
+		if err != nil || !trustedHost(u) || u.Path != "/setup/ws/1/accountLogin" {
+			return ""
+		}
+		base := "https://" + strings.ToLower(u.Host)
+		if (base != setupGlobal && base != setupChina) || (target != "" && target != base) {
+			return ""
+		}
+		target = base
+	}
+	return target
+}
+
+func (a *authClient) accountLogin(ctx context.Context) (session, error) {
+	var acct accountResponse
 	headers := func(h http.Header) {
 		h.Set("Accept", "application/json")
 		h.Set("Content-Type", "application/json")
-		h.Set("Origin", "https://www.icloud.com")
-		h.Set("Referer", "https://www.icloud.com/")
+		webHeaders(h, a.ep.setupBase)
 	}
-	payload := map[string]any{
-		"dsWebAuthToken": a.sessionID,
-		"extended_login": true,
-	}
-	if a.trustToken != "" {
-		payload["trustToken"] = a.trustToken
-	}
-	status, err := a.doJSON(ctx, http.MethodPost, a.ep.setupBase+"/setup/ws/1/accountLogin?clientBuildNumber=2500Build17&clientId="+url.QueryEscape(a.clientID), payload, headers, &acct)
-	if err != nil {
-		return session{}, err
-	}
-	if status != http.StatusOK {
-		return session{}, apperr.New(apperr.Login, "iCloud accountLogin failed (HTTP %d); ensure 'Access iCloud Data on the Web' is enabled", status)
+	for attempt := 0; ; attempt++ {
+		payload := map[string]any{
+			"dsWebAuthToken": a.sessionToken,
+			"extended_login": true,
+		}
+		if a.accountCountry != "" {
+			payload["accountCountryCode"] = a.accountCountry
+		}
+		if a.trustToken != "" {
+			payload["trustToken"] = a.trustToken
+		}
+		acct = accountResponse{}
+		status, err := a.doJSON(ctx, http.MethodPost, a.ep.setupBase+"/setup/ws/1/accountLogin?clientBuildNumber=2500Build17&clientId="+url.QueryEscape(a.clientID), payload, headers, &acct)
+		if err != nil {
+			return session{}, err
+		}
+		if status == http.StatusFound {
+			target := acct.region()
+			if attempt != 0 || target == "" || target == a.ep.setupBase {
+				return session{}, apperr.New(apperr.Login, "iCloud accountLogin returned an unknown or repeated region redirect (HTTP 302)")
+			}
+			a.ep.setupBase = target
+			continue
+		}
+		if status != http.StatusOK {
+			return session{}, apperr.New(apperr.Login, "iCloud accountLogin failed (HTTP %d)", status)
+		}
+		break
 	}
 	ckURL := strings.TrimRight(acct.WebServices.CKDatabaseWS.URL, "/")
 	if acct.DSInfo.DSID == "" || ckURL == "" {
@@ -351,6 +575,11 @@ func (a *authClient) accountLogin(ctx context.Context) (session, error) {
 	if err != nil || !trustedHost(u) {
 		return session{}, errors.New("iCloud returned an untrusted CloudKit endpoint")
 	}
+	if u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return session{}, errors.New("iCloud returned an invalid CloudKit service origin")
+	}
+	// iCloud may include the default HTTPS port in webservices.ckdatabasews.url.
+	ckURL = "https://" + u.Hostname()
 	var saved []*http.Cookie
 	seen := map[string]bool{}
 	for _, raw := range []string{ckURL + "/", a.ep.setupBase + "/"} {

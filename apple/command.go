@@ -64,6 +64,7 @@ func connect(ctx context.Context, dir string, rt http.RoundTripper, interactive 
 	}
 	s := old
 	if interactive {
+		opts.previous = old
 		s, err = newAuthClient(rt, opts.ep, "").login(ctx, opts)
 		if err != nil {
 			return cli.Connection{}, apperr.Wrap(apperr.Login, err)
