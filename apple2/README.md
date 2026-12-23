@@ -23,7 +23,7 @@ By default, `cloudphotos apple2` selects the sole `.photoslibrary` bundle under 
 
 ## Platforms and Dependencies
 
-SQLite uses pure-Go `modernc.org/sqlite` and builds with `CGO_ENABLED=0` without external SQLite, Python, or C toolchains. Version 0.3.0 builds for macOS, Linux, and Windows (`amd64` and `arm64`) via `scripts/build.sh`.
+SQLite uses pure-Go `modernc.org/sqlite` and builds with `CGO_ENABLED=0` without external SQLite, Python, or C toolchains. Run `scripts/build.sh` to build cloudphotos for macOS, Linux, and Windows (`amd64` and `arm64`). Only the macOS builds include `apple2`.
 
 | Workflow | macOS | Windows / Linux |
 | --- | --- | --- |

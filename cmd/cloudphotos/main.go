@@ -13,6 +13,7 @@ import (
 	"github.com/longbai/cloudphotos/baidu"
 	"github.com/longbai/cloudphotos/huawei"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
+	"github.com/longbai/cloudphotos/internal/version"
 	"github.com/longbai/cloudphotos/oppo"
 	"github.com/longbai/cloudphotos/xiaomi"
 	"github.com/spf13/cobra"
@@ -20,7 +21,7 @@ import (
 
 func command(out, log io.Writer) *cobra.Command {
 	root := &cobra.Command{
-		Use: "cloudphotos", Version: "0.3.0", Short: "Search, preview and export Apple, Baidu, Huawei, OPPO and Xiaomi photos",
+		Use: "cloudphotos", Version: version.Current, Short: "Search, preview and export Apple, Baidu, Huawei, OPPO and Xiaomi photos",
 		Example:      "  cloudphotos apple query --place Beijing --only-photos --limit 12 --json\n  cloudphotos huawei thumb --place Beijing --only-photos --limit 12 --json\n  cloudphotos apple export DEST --id ID --original-only",
 		SilenceUsage: true, SilenceErrors: true,
 	}

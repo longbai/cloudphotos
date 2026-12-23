@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/longbai/cloudphotos/apple2/testlib"
+	"github.com/longbai/cloudphotos/internal/version"
 )
 
 func TestFileCommands(t *testing.T) {
@@ -41,7 +42,9 @@ func TestFileCommands(t *testing.T) {
 		{"[]", []string{"orphans", "-l", root, "--json"}},
 		{`"items":[]`, []string{"labels", "--json", "-l", root}},
 		{"a,b.jpg", []string{"query", "--name", "a,b", "--max-size", "2GB", "-l", root}},
-		{"0.3", []string{"version"}},
+		{"cloudphotos " + version.Current, []string{"version"}},
+		{"cloudphotos " + version.Current, []string{"--version"}},
+		{"cloudphotos " + version.Current, []string{"about"}},
 		{"osxphotos", []string{"about"}},
 	} {
 		var b bytes.Buffer

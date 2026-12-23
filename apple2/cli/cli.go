@@ -16,6 +16,7 @@ import (
 	"github.com/longbai/cloudphotos/apple2/mac"
 	"github.com/longbai/cloudphotos/apple2/photos"
 	"github.com/longbai/cloudphotos/internal/clioutput"
+	"github.com/longbai/cloudphotos/internal/version"
 	"github.com/spf13/pflag"
 )
 
@@ -50,7 +51,7 @@ func Run(args []string, out, log io.Writer) error {
 		case "version":
 			return Run([]string{"--version"}, out, log)
 		case "about":
-			_, err := fmt.Fprintln(out, "cloudphotos 0.3.0 · Go CLI for Apple Photos · inspired by https://github.com/RhetTbull/osxphotos")
+			_, err := fmt.Fprintln(out, "cloudphotos", version.Current, "· Go CLI for Apple Photos · inspired by https://github.com/RhetTbull/osxphotos")
 			return err
 		case "preflight":
 			return preflight(args[1:], out)
@@ -138,7 +139,7 @@ func Run(args []string, out, log io.Writer) error {
 	}
 	parseAdvanced := advancedFlags(f, &o.Filter)
 	help := f.BoolP("help", "h", false, "show usage")
-	version := f.Bool("version", false, "show version")
+	showVersion := f.Bool("version", false, "show version")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -148,8 +149,8 @@ func Run(args []string, out, log io.Writer) error {
 			return errors.New("--address cannot be empty")
 		}
 	}
-	if *version {
-		_, err := fmt.Fprintln(out, "cloudphotos 0.3.0")
+	if *showVersion {
+		_, err := fmt.Fprintln(out, "cloudphotos", version.Current)
 		return err
 	}
 	cmd := f.Arg(0)
