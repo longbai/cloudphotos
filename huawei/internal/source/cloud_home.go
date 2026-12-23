@@ -2,6 +2,7 @@ package source
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 )
 
@@ -47,11 +49,7 @@ func portalPost(ctx context.Context, client *http.Client, origin, path, csrf str
 	var out homeResult
 	trace := traceID("00001")
 	body, _ := json.Marshal(map[string]string{"traceId": trace})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+path, bytes.NewReader(body))
-	if err != nil {
-		return out, err
-	}
-	h := req.Header
+	h := make(http.Header)
 	portalHeaders(h, origin)
 	if path == homePath {
 		h.Set("x-hw-trace-id", trace)
@@ -61,12 +59,10 @@ func portalPost(ctx context.Context, client *http.Client, origin, path, csrf str
 	}
 	cp := *client
 	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := cp.Do(req)
+	req := cloud.Request{Client: &cp, Label: "cloud " + path, Method: http.MethodPost, URL: origin + path, Body: bytes.NewReader(body), Header: h}
+	resp, err := req.Send(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
-		}
-		return out, fmt.Errorf("cloud %s request failed", path)
+		return out, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -91,7 +87,7 @@ func portalPost(ctx context.Context, client *http.Client, origin, path, csrf str
 	// The portal's response interceptor copies the header into the shareToken
 	// cookie. Its request interceptor reads the encoded cookie verbatim.
 	if token := resp.Header.Get("CSRFToken"); token != "" {
-		client.Jar.SetCookies(req.URL, []*http.Cookie{{Name: "shareToken", Value: encodeShareToken(token), Path: "/", Secure: req.URL.Scheme == "https"}})
+		client.Jar.SetCookies(resp.Request.URL, []*http.Cookie{{Name: "shareToken", Value: encodeShareToken(token), Path: "/", Secure: resp.Request.URL.Scheme == "https"}})
 	}
 	return out, nil
 }
@@ -102,15 +98,18 @@ func encodeShareToken(s string) string {
 	return strings.NewReplacer("+", "%20", "%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*").Replace(encoded)
 }
 
-func initCloudHome(ctx context.Context, client *http.Client) error {
-	var csrf string
-	u, _ := url.Parse(auth.DefaultBaseURL + commonPath)
-	for _, c := range client.Jar.Cookies(u) {
-		if c.Name == "shareToken" {
-			csrf = c.Value
-			break
+func shareToken(jar http.CookieJar, u *url.URL) string {
+	for _, cookie := range jar.Cookies(u) {
+		if cookie.Name == "shareToken" {
+			return cookie.Value
 		}
 	}
+	return ""
+}
+
+func initCloudHome(ctx context.Context, client *http.Client) error {
+	u, _ := url.Parse(auth.DefaultBaseURL + commonPath)
+	csrf := shareToken(client.Jar, u)
 	_, err := portalPost(ctx, client, auth.DefaultBaseURL, commonPath, csrf)
 	return err
 }
@@ -181,21 +180,9 @@ func (c *CloudClient) verifySession(ctx context.Context, bootstrap bool) (*Cloud
 	if sess.AccountID != "" && uid != sess.AccountID {
 		return nil, apperr.New(apperr.Mismatch, "cloud session belongs to a different account")
 	}
-	label := resp.AccountName
-	if label == "" {
-		label = resp.NickName
-	}
-	if label == "" {
-		label = uid
-	}
+	label := cmp.Or(resp.AccountName, resp.NickName, uid)
 	newCookie := jarCookieHeader(jar, u.String())
-	newCSRF := csrf
-	for _, cookie := range jar.Cookies(u) {
-		if cookie.Name == "shareToken" {
-			newCSRF = cookie.Value
-			break
-		}
-	}
+	newCSRF := cmp.Or(shareToken(jar, u), csrf)
 	c.sessionMu.Lock()
 	c.session.Cookie = newCookie
 	c.session.CSRFToken = newCSRF

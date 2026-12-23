@@ -4,6 +4,7 @@ package filters
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -93,13 +94,33 @@ func nextDay(d string) string {
 
 type pred func(a *model.Asset) bool
 
-func containsFold(list []string, v string) bool {
-	for _, x := range list {
-		if strings.EqualFold(x, v) {
-			return true
+// MatchText treats multiple terms as alternatives. An empty filter matches all.
+func MatchText(values, terms []string, substring, caseSensitive bool) bool {
+	for _, term := range terms {
+		if substring && !caseSensitive {
+			term = strings.ToLower(term)
+		}
+		for _, v := range values {
+			if substring {
+				if !caseSensitive {
+					v = strings.ToLower(v)
+				}
+				if strings.Contains(v, term) {
+					return true
+				}
+			} else if v == term || !caseSensitive && strings.EqualFold(v, term) {
+				return true
+			}
 		}
 	}
-	return false
+	return len(terms) == 0
+}
+
+func single(value *string) []string {
+	if value == nil {
+		return nil
+	}
+	return []string{*value}
 }
 
 // Apply validates the options against the snapshot capabilities and selects assets.
@@ -126,12 +147,9 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 	}
 
 	// identity
-	fold := !o.CaseSensitive
-	norm := func(s string) string {
-		if fold {
-			return strings.ToLower(s)
-		}
-		return s
+	norm := func(s string) string { return s }
+	if !o.CaseSensitive {
+		norm = strings.ToLower
 	}
 	if o.Center != nil {
 		if err := need(caps.Location, "near"); err != nil {
@@ -186,30 +204,21 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 			return false
 		})
 	}
-	if len(o.SkipIDs) > 0 {
-		skip := map[string]bool{}
-		for _, id := range o.SkipIDs {
-			skip[id] = true
+	for _, group := range []struct {
+		ids     []string
+		exclude bool
+	}{{o.SkipIDs, true}, {o.IDs, false}} {
+		if len(group.ids) == 0 && (group.exclude || !o.RequireID) {
+			continue
 		}
-		preds = append(preds, func(a *model.Asset) bool { return !skip[a.ID] })
-	}
-	if len(o.IDs) > 0 || o.RequireID {
 		set := map[string]bool{}
-		for _, id := range o.IDs {
+		for _, id := range group.ids {
 			set[id] = true
 		}
-		preds = append(preds, func(a *model.Asset) bool { return set[a.ID] })
+		preds = append(preds, func(a *model.Asset) bool { return set[a.ID] != group.exclude })
 	}
 	if len(o.Names) > 0 {
-		preds = append(preds, func(a *model.Asset) bool {
-			n := norm(a.Name)
-			for _, s := range o.Names {
-				if strings.Contains(n, norm(s)) {
-					return true
-				}
-			}
-			return false
-		})
+		preds = append(preds, func(a *model.Asset) bool { return MatchText([]string{a.Name}, o.Names, true, o.CaseSensitive) })
 	}
 
 	// albums
@@ -404,18 +413,19 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 			preds = append(preds, f.test)
 		}
 	}
-	// metadata lists
+	// A nil value means unknown. An empty, known list simply has no matches.
 	for _, f := range []struct {
-		vals      []string
-		flag      string
-		ok        bool
-		substring bool
-		get       func(a *model.Asset) []string
+		vals          []string
+		flag          string
+		ok, substring bool
+		get           func(*model.Asset) []string
 	}{
 		{o.Keywords, "keyword", caps.Keywords, false, func(a *model.Asset) []string { return a.Keywords }},
 		{o.Persons, "person", caps.Persons, false, func(a *model.Asset) []string { return a.Persons }},
 		{o.Places, "place", caps.Places, true, func(a *model.Asset) []string { return a.Places }},
 		{o.Labels, "label", caps.Labels, false, func(a *model.Asset) []string { return a.Labels }},
+		{o.Titles, "title", caps.Title, true, func(a *model.Asset) []string { return single(a.Title) }},
+		{o.Descriptions, "description", caps.Description, true, func(a *model.Asset) []string { return single(a.Description) }},
 	} {
 		if len(f.vals) == 0 {
 			continue
@@ -423,56 +433,13 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 		if err := need(f.ok, f.flag); err != nil {
 			return nil, err
 		}
-		f := f
 		preds = append(preds, func(a *model.Asset) bool {
-			l := f.get(a)
-			if l == nil {
+			values := f.get(a)
+			if values == nil {
 				unknown[f.flag]++
 				return false
 			}
-			for _, v := range f.vals {
-				if f.substring {
-					lv := norm(v)
-					for _, x := range l {
-						if strings.Contains(norm(x), lv) {
-							return true
-						}
-					}
-				} else if (fold && containsFold(l, v)) || (!fold && slices.Contains(l, v)) {
-					return true
-				}
-			}
-			return false
-		})
-	}
-	for _, f := range []struct {
-		vals []string
-		flag string
-		ok   bool
-		get  func(a *model.Asset) *string
-	}{
-		{o.Titles, "title", caps.Title, func(a *model.Asset) *string { return a.Title }},
-		{o.Descriptions, "description", caps.Description, func(a *model.Asset) *string { return a.Description }},
-	} {
-		if len(f.vals) == 0 {
-			continue
-		}
-		if err := need(f.ok, f.flag); err != nil {
-			return nil, err
-		}
-		f := f
-		preds = append(preds, func(a *model.Asset) bool {
-			s := f.get(a)
-			if s == nil {
-				unknown[f.flag]++
-				return false
-			}
-			for _, v := range f.vals {
-				if strings.Contains(norm(*s), norm(v)) {
-					return true
-				}
-			}
-			return false
+			return MatchText(values, f.vals, f.substring, o.CaseSensitive)
 		})
 	}
 
@@ -523,20 +490,22 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 
 	if o.Duplicate {
 		res.DupGroup = map[string]string{}
-		groups := map[string][]*model.Asset{}
+		groups := map[string]int{}
+		keys := make([]string, len(res.Assets))
 		undetermined := 0
-		for _, a := range res.Assets {
+		for i, a := range res.Assets {
 			k, ok := contentKey(a)
 			if !ok {
 				undetermined++
 				continue
 			}
-			groups[k] = append(groups[k], a)
+			groups[k]++
+			keys[i] = k
 		}
 		kept := res.Assets[:0]
-		for _, a := range res.Assets {
-			k, ok := contentKey(a)
-			if ok && len(groups[k]) > 1 {
+		for i, a := range res.Assets {
+			k := keys[i]
+			if groups[k] > 1 {
 				res.DupGroup[a.ID] = k[:16]
 				kept = append(kept, a)
 			}
@@ -551,12 +520,7 @@ func Apply(snap *catalog.Snapshot, o Options) (*Result, error) {
 	if o.Limit > 0 && len(res.Assets) > o.Limit {
 		res.Assets = res.Assets[:o.Limit]
 	}
-	keys := make([]string, 0, len(unknown))
-	for k := range unknown {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(unknown)) {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d item(s) with unknown %s were not matched", unknown[k], k))
 	}
 	return res, nil

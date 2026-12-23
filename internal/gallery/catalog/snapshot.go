@@ -26,22 +26,6 @@ func (s *Snapshot) AlbumByID(id string) *model.Album {
 	return nil
 }
 
-func ptrBool(n sql.NullInt64) *bool {
-	if !n.Valid {
-		return nil
-	}
-	b := n.Int64 != 0
-	return &b
-}
-
-func ptrStr(n sql.NullString) *string {
-	if !n.Valid {
-		return nil
-	}
-	s := n.String
-	return &s
-}
-
 func list(n sql.NullString) []string {
 	if !n.Valid {
 		return nil
@@ -49,14 +33,6 @@ func list(n sql.NullString) []string {
 	out := []string{}
 	_ = json.Unmarshal([]byte(n.String), &out)
 	return out
-}
-
-func ptrFloat(n sql.NullFloat64) *float64 {
-	if !n.Valid {
-		return nil
-	}
-	v := n.Float64
-	return &v
 }
 
 const addressRestriction = ` AND (a.latitude,a.longitude) IN (SELECT latitude,longitude FROM photo_addresses WHERE address_zh=?2 OR address_en=?2 OR country_zh=?2 OR country_en=?2)`
@@ -86,8 +62,8 @@ func (c *Catalog) LoadAddress(address string) (*Snapshot, error) {
 		relation = ` AND asset_id IN (SELECT id FROM assets a WHERE scan_id=?1` + restrict + ")"
 		args = append(args, address)
 	}
-	rows, err := c.DB.Query(`SELECT id,name,type,taken_local,taken_offset,a.latitude,a.longitude,favorite,edited,live,screenshot,has_raw,
-		title,description,keywords,persons,places,labels,missing,source_key,p.address_zh,p.address_en,p.country_zh,p.country_en,a.metadata_key IS NOT NULL,`+readTags+` FROM assets a LEFT JOIN photo_addresses p USING(latitude,longitude)
+	rows, err := c.DB.Query(`SELECT id,name,type,coalesce(taken_local,''),coalesce(taken_offset,''),a.latitude,a.longitude,favorite,edited,live,screenshot,has_raw,
+		title,description,keywords,persons,places,labels,missing,source_key,coalesce(p.address_zh,''),coalesce(p.address_en,''),coalesce(p.country_zh,''),coalesce(p.country_en,''),a.metadata_key IS NOT NULL,`+readTags+` FROM assets a LEFT JOIN photo_addresses p USING(latitude,longitude)
  WHERE scan_id=?1`+restrict+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
@@ -95,15 +71,12 @@ func (c *Catalog) LoadAddress(address string) (*Snapshot, error) {
 	idx := map[string]int{}
 	for rows.Next() {
 		var a model.Asset
-		var tl, to, title, desc, kw, pe, pl, la sql.NullString
-		var lat, lon sql.NullFloat64
-		var fav, ed, live, ss, raw sql.NullInt64
-		var missing int
-		var names [4]sql.NullString
+		var kw, pe, pl, la sql.NullString
 		var checked bool
 		var tags model.EXIF
-		fields := []any{&a.ID, &a.Name, &a.Type, &tl, &to, &lat, &lon, &fav, &ed, &live, &ss, &raw,
-			&title, &desc, &kw, &pe, &pl, &la, &missing, &a.SourceKey, &names[0], &names[1], &names[2], &names[3], &checked}
+		fields := []any{&a.ID, &a.Name, &a.Type, &a.TakenLocal, &a.TakenOffset, &a.Latitude, &a.Longitude,
+			&a.Favorite, &a.Edited, &a.Live, &a.Screenshot, &a.HasRaw, &a.Title, &a.Description,
+			&kw, &pe, &pl, &la, &a.Missing, &a.SourceKey, &a.AddressZH, &a.AddressEN, &a.CountryZH, &a.CountryEN, &checked}
 		if err := rows.Scan(append(fields, tagDest(&tags)...)...); err != nil {
 			rows.Close()
 			return nil, err
@@ -111,16 +84,11 @@ func (c *Catalog) LoadAddress(address string) (*Snapshot, error) {
 		if tags != (model.EXIF{}) {
 			a.EXIF = &tags
 		}
-		a.TakenLocal, a.TakenOffset = tl.String, to.String
-		a.Latitude, a.Longitude = ptrFloat(lat), ptrFloat(lon)
-		a.Favorite, a.Edited, a.Live, a.Screenshot, a.HasRaw = ptrBool(fav), ptrBool(ed), ptrBool(live), ptrBool(ss), ptrBool(raw)
-		a.Title, a.Description = ptrStr(title), ptrStr(desc)
 		a.Keywords, a.Persons, a.Places, a.Labels = list(kw), list(pe), list(pl), list(la)
-		a.AddressZH, a.AddressEN, a.CountryZH, a.CountryEN = names[0].String, names[1].String, names[2].String, names[3].String
 		if len(a.Places) > 0 || a.AddressZH != "" || a.AddressEN != "" {
 			snap.Caps.Places = true
 		}
-		a.Missing = missing != 0
+
 		if cloud && !a.Missing {
 			a.MetadataPending = !checked
 			if checked {
@@ -170,36 +138,30 @@ func (c *Catalog) LoadAddress(address string) (*Snapshot, error) {
 		}
 	}
 	rows.Close()
-
-	rows, err = c.DB.Query(`SELECT asset_id,role,name,size,sha256,quality,version,source_key,locator FROM resources WHERE scan_id=?1`+relation, args...)
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = c.DB.Query(`SELECT asset_id,role,name,coalesce(size,-1),coalesce(sha256,''),quality,coalesce(version,''),source_key,locator FROM resources WHERE scan_id=?1`+relation, args...)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var aid string
 		var r model.Resource
-		var size sql.NullInt64
-		var sha, ver sql.NullString
-		if err := rows.Scan(&aid, &r.Role, &r.Name, &size, &sha, &r.Quality, &ver, &r.SourceKey, &r.Locator); err != nil {
+		if err := rows.Scan(&aid, &r.Role, &r.Name, &r.Size, &r.SHA256, &r.Quality, &r.Version, &r.SourceKey, &r.Locator); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		r.Size = -1
-		if size.Valid {
-			r.Size = size.Int64
-		}
-		r.SHA256, r.Version = sha.String, ver.String
 		if i, ok := idx[aid]; ok {
 			snap.Assets[i].Resources = append(snap.Assets[i].Resources, r)
 		}
 	}
 	rows.Close()
-	for i := range snap.Assets {
-		rs := snap.Assets[i].Resources
-		sort.SliceStable(rs, func(a, b int) bool { return model.RoleOrder(rs[a].Role) < model.RoleOrder(rs[b].Role) })
-
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
+	names := map[string]string{}
 	rows, err = c.DB.Query(`SELECT id, name FROM albums WHERE scan_id=? ORDER BY name, id`, id)
 	if err != nil {
 		return nil, err
@@ -212,13 +174,12 @@ func (c *Catalog) LoadAddress(address string) (*Snapshot, error) {
 		}
 		al.Count = counts[al.ID]
 		snap.Albums = append(snap.Albums, al)
-	}
-	names := map[string]string{}
-	for _, al := range snap.Albums {
 		names[al.ID] = al.Name
 	}
 	for i := range snap.Assets {
 		a := &snap.Assets[i]
+		rs := a.Resources
+		sort.SliceStable(rs, func(i, j int) bool { return model.RoleOrder(rs[i].Role) < model.RoleOrder(rs[j].Role) })
 		for _, id := range a.AlbumIDs {
 			if name, ok := names[id]; ok {
 				a.AlbumNames = append(a.AlbumNames, name)

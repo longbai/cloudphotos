@@ -20,6 +20,14 @@ type Connection struct {
 }
 type Connector func(ctx context.Context, dir string, interactive bool) (Connection, error)
 
+// CheckAccount rejects a mismatched binding before writing any session data.
+func (a *App) CheckAccount(b *catalog.Binding, key string) error {
+	if b != nil && (b.Kind != catalog.KindCloud || len(b.Paths) != 1 || b.Paths[0] != key) {
+		return apperr.Usagef("profile %q is bound to a different source or account; use another --profile", a.Profile)
+	}
+	return nil
+}
+
 // OpenGallery checks account identity before binding a scan or reading media.
 func (a *App) OpenGallery(ctx context.Context, b *catalog.Binding, interactive bool) (source.IndexedClient, string, func(), error) {
 	dir, err := a.ConfigPath()
@@ -40,9 +48,9 @@ func (a *App) OpenGallery(ctx context.Context, b *catalog.Binding, interactive b
 			conn.AfterClose()
 		}
 	}
-	if b != nil && (b.Kind != catalog.KindCloud || len(b.Paths) != 1 || b.Paths[0] != key) {
+	if err := a.CheckAccount(b, key); err != nil {
 		closeGallery()
-		return nil, "", nil, apperr.Usagef("profile %q is bound to a different source or account; use another --profile", a.Profile)
+		return nil, "", nil, err
 	}
 	if conn.Save != nil {
 		if err := conn.Save(storage.ProfileDir(dir, a.Profile)); err != nil {

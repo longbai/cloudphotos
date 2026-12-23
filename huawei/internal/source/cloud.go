@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/longbai/cloudphotos/huawei/internal/auth"
 	"github.com/longbai/cloudphotos/internal/browserhttp"
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
@@ -62,8 +64,6 @@ type CloudClient struct {
 	endpoints CloudEndpoints
 	http      *http.Client
 	key       string
-	warnings  []string
-	caps      model.Capabilities
 	galleryMu sync.Mutex
 	gallery   *http.Client
 	listing   *galleryListing
@@ -94,16 +94,6 @@ func NewCloud(sess auth.Session, client *http.Client) *CloudClient {
 		endpoints: DefaultCloudEndpoints(),
 		http:      browserhttp.Client(client),
 		key:       key,
-		caps: model.Capabilities{
-			Albums:      true,
-			CaptureTime: true,
-			Favorite:    true,
-			Location:    true,
-			Places:      true,
-			Digest:      true,
-			Range:       true,
-			Quality:     true,
-		},
 	}
 }
 
@@ -111,71 +101,65 @@ func NewCloud(sess auth.Session, client *http.Client) *CloudClient {
 func (c *CloudClient) SetEndpoints(ep CloudEndpoints) { c.endpoints = ep }
 
 func (c *CloudClient) Key() string        { return c.key }
-func (c *CloudClient) Warnings() []string { return c.warnings }
+func (c *CloudClient) Warnings() []string { return nil }
 func (c *CloudClient) Close() error       { return nil }
 
 func (c *CloudClient) Capabilities(_ context.Context) (model.Capabilities, error) {
-	return c.caps, nil
+	return model.Capabilities{
+		Albums: true, CaptureTime: true, Favorite: true, Location: true, Places: true,
+		Digest: true, Range: true, Quality: true,
+	}, nil
 }
 
-// cloudTempErr implements transfer.Temporary and transfer.RetryAfter.
-type cloudTempErr struct {
-	msg        string
-	retryAfter time.Duration
-}
-
-func (e *cloudTempErr) Error() string             { return e.msg }
-func (e *cloudTempErr) Temporary() bool           { return true }
-func (e *cloudTempErr) RetryAfter() time.Duration { return e.retryAfter }
-
-// Use one cookie jar for gallery requests. A download preparation can
-// replace JSESSIONID, so its URL must be opened with this same jar.
-func (c *CloudClient) initGallery(ctx context.Context) error {
-	if c.gallery != nil {
-		return nil
+// OpenSession verifies the login once and reuses its credentials for the initial scan.
+func OpenSession(ctx context.Context, sess *auth.Session, client *http.Client) (*CloudClient, error) {
+	c := NewCloud(*sess, client)
+	user, err := c.startGallery(ctx)
+	if err != nil {
+		c.Close()
+		return nil, err
 	}
-	if _, err := c.VerifySession(ctx); err != nil {
-		return err
+	c.session.AccountID, c.session.AccountLabel = user.UserID, user.AccountLabel
+	c.key = "cloud:" + auth.AccountHash(user.UserID)
+	*sess = c.session
+	return c, nil
+}
+
+// Download preparation and the subsequent GET must share the same JSESSIONID.
+func (c *CloudClient) startGallery(ctx context.Context) (*CloudUser, error) {
+	user, err := c.VerifySession(ctx)
+	if err != nil {
+		return nil, err
 	}
 	u, err := url.Parse(c.session.BaseURL + "/")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	jar, _ := cookiejar.New(nil)
 	req := http.Request{Header: http.Header{"Cookie": {c.session.Cookie}}}
 	jar.SetCookies(u, req.Cookies())
 	c.gallery = c.withJar(jar)
 	c.gallery.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
-	return nil
-}
-
-const maxRetryAfter = 2 * time.Minute
-
-func parseRetryAfter(h string) time.Duration {
-	if h == "" {
-		return 0
-	}
-	if secs, err := strconv.Atoi(strings.TrimSpace(h)); err == nil && secs > 0 {
-		return min(time.Duration(secs)*time.Second, maxRetryAfter)
-	}
-	if t, err := http.ParseTime(h); err == nil {
-		if d := time.Until(t); d > 0 {
-			return min(d, maxRetryAfter)
-		}
-	}
-	return 0
+	return user, nil
 }
 
 // Only retry idempotent gallery reads here. Stream retries are owned by
 // transfer.Fetch, which obtains a new download URL on each attempt.
 func (c *CloudClient) postJSON(ctx context.Context, ep string, payload map[string]any, out any) error {
+	if ep == c.endpoints.PreProcess || ep == c.endpoints.DownloadURL {
+		return c.galleryRequest(ctx, ep, payload, out)
+	}
+	return retryRead(ctx, 3, func() error { return c.galleryRequest(ctx, ep, payload, out) })
+}
+
+func retryRead(ctx context.Context, retries int, read func() error) error {
 	for attempt := 0; ; attempt++ {
-		err := c.galleryRequest(ctx, ep, payload, out)
-		tmp, ok := err.(*cloudTempErr)
-		if !ok || attempt >= 3 || ep == c.endpoints.PreProcess || ep == c.endpoints.DownloadURL {
+		err := read()
+		var tmp *cloud.TempError
+		if attempt >= retries || !errors.As(err, &tmp) {
 			return err
 		}
-		delay := max(time.Second<<attempt, tmp.retryAfter)
+		delay := max(time.Second<<attempt, tmp.RetryDelay)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -185,8 +169,10 @@ func (c *CloudClient) postJSON(ctx context.Context, ep string, payload map[strin
 }
 
 func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map[string]any, out any) error {
-	if err := c.initGallery(ctx); err != nil {
-		return err
+	if c.gallery == nil {
+		if _, err := c.startGallery(ctx); err != nil {
+			return err
+		}
 	}
 	op := "04101"
 	switch ep {
@@ -203,9 +189,9 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.session.BaseURL+ep, bytes.NewReader(body))
-	if err != nil {
-		return err
+	req := cloud.Request{
+		Client: c.gallery, Label: "cloud " + ep, URL: c.session.BaseURL + ep,
+		Method: http.MethodPost, Body: bytes.NewReader(body), Header: make(http.Header),
 	}
 	portalHeaders(req.Header, c.session.BaseURL)
 	if ep == c.endpoints.PreProcess {
@@ -216,31 +202,21 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 	if c.session.CSRFToken != "" {
 		req.Header.Set("CSRFToken", c.session.CSRFToken)
 	}
-	resp, err := c.gallery.Do(req)
+	resp, err := req.Send(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return &cloudTempErr{msg: fmt.Sprintf("cloud request %s failed", ep)}
+		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return apperr.New(apperr.Login, "cloud session expired or unauthorized (HTTP %d); run 'auth login' with the same --profile", resp.StatusCode)
 	}
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return &cloudTempErr{
-			msg:        fmt.Sprintf("cloud %s returned HTTP %d", ep, resp.StatusCode),
-			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
-		}
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("cloud %s returned HTTP %d", ep, resp.StatusCode)
+		return cloud.StatusError(resp, fmt.Sprintf("cloud %s returned HTTP %d", ep, resp.StatusCode))
 	}
-
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (32<<20)+1))
 	if err != nil {
-		return &cloudTempErr{msg: "interrupted response from " + ep}
+		return &cloud.TempError{Msg: "interrupted response from " + ep}
 	}
 	if len(raw) > 32<<20 {
 		return fmt.Errorf("oversized response from %s", ep)
@@ -253,7 +229,7 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 		if strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 			return apperr.New(apperr.Login, "cloud %s returned an HTML page; verify login", ep)
 		}
-		return &cloudTempErr{msg: fmt.Sprintf("invalid response from %s (HTTP %d, %d bytes)", ep, resp.StatusCode, len(raw))}
+		return &cloud.TempError{Msg: fmt.Sprintf("invalid response from %s (HTTP %d, %d bytes)", ep, resp.StatusCode, len(raw))}
 	}
 	code := trimJSON(env.Code)
 	if code == "" {
@@ -264,7 +240,7 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 	case "401", "403", "1001", "40100001":
 		return apperr.New(apperr.Login, "cloud session expired; run 'auth login' with the same --profile")
 	case "429", "503":
-		return &cloudTempErr{msg: "gallery rate limited"}
+		return &cloud.TempError{Msg: "gallery rate limited"}
 	default:
 		if _, err := strconv.Atoi(code); err != nil {
 			return fmt.Errorf("invalid result code from %s", ep)
@@ -273,7 +249,7 @@ func (c *CloudClient) galleryRequest(ctx context.Context, ep string, payload map
 	}
 	if token := resp.Header.Get("CSRFToken"); token != "" {
 		c.session.CSRFToken = encodeShareToken(token)
-		c.gallery.Jar.SetCookies(req.URL, []*http.Cookie{{Name: "shareToken", Value: c.session.CSRFToken, Path: "/", Secure: req.URL.Scheme == "https"}})
+		c.gallery.Jar.SetCookies(resp.Request.URL, []*http.Cookie{{Name: "shareToken", Value: c.session.CSRFToken, Path: "/", Secure: resp.Request.URL.Scheme == "https"}})
 	}
 	// Keep renewed root cookies from successful portal responses only.
 	if cookie := jarCookieHeader(c.gallery.Jar, c.session.BaseURL+"/"); cookie != "" {
@@ -355,18 +331,12 @@ func (c *CloudClient) galleryAsset(f cloudFile) model.Asset {
 	id := f.UniqueID
 	typ := strings.ToLower(f.MediaType)
 	if typ != model.TypePhoto && typ != model.TypeVideo {
+		typ = model.TypePhoto
 		if f.FileType == "4" {
 			typ = model.TypeVideo
-		} else {
-			typ = model.TypePhoto
 		}
 	}
-	var takenLocal, takenOffset string
-	if f.ShotTime != "" {
-		if l, off, ok := source.ParseTaken(f.ShotTime); ok {
-			takenLocal, takenOffset = l, off
-		}
-	}
+	takenLocal, takenOffset, _ := source.ParseTaken(f.ShotTime)
 	if takenLocal == "" && f.CreateTime > 0 {
 		takenLocal, takenOffset, _ = source.ParseTaken(time.UnixMilli(f.CreateTime).Local().Format(time.RFC3339))
 	}

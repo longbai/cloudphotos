@@ -41,6 +41,7 @@ type galleryListing struct {
 }
 
 type galleryRef struct {
+	digest           string // Local version check only, never sent to the portal.
 	AlbumID          string `json:"albumId"`
 	UniqueID         string `json:"uniqueId"`
 	FileName         string `json:"fileName,omitempty"`
@@ -63,6 +64,9 @@ func (c *CloudClient) details(ctx context.Context, refs []galleryRef) (map[strin
 			if b, err := hex.DecodeString(f.SHA256); err != nil || len(b) != 32 {
 				return nil, fmt.Errorf("invalid gallery SHA-256")
 			}
+		}
+		if _, exists := files[f.UniqueID]; exists {
+			return nil, fmt.Errorf("duplicate gallery file metadata")
 		}
 		files[f.UniqueID] = f
 	}
@@ -168,29 +172,18 @@ func (c *CloudClient) openRange(ctx context.Context, res model.Resource, offset,
 	if offset > 0 && offset == res.Size {
 		return http.NoBody, nil
 	}
-	album, id, ok := strings.Cut(res.Locator, "|")
-	if !ok || album == "" || id == "" {
-		return nil, fmt.Errorf("missing cloud file locator; rescan the gallery")
-	}
 	c.galleryMu.Lock()
 	defer c.galleryMu.Unlock()
-	ref := galleryRef{AlbumID: album, UniqueID: id}
-	files, err := c.details(ctx, []galleryRef{ref})
+	refs, err := c.originalRefs(ctx, []model.Resource{res})
 	if err != nil {
 		return nil, err
 	}
-	f := files[id]
-	if (res.Size >= 0 && *f.Size != res.Size) || (res.SHA256 != "" && !strings.EqualFold(res.SHA256, f.SHA256)) {
-		return nil, fmt.Errorf("cloud file has changed; rescan the gallery")
-	}
-	ref.FileName = f.FileName
-	ref.OwnerAndUniqueID = f.OwnerAndUniqueID
 	for attempt := 0; ; attempt++ {
-		raw, err := c.originalURL(ctx, ref, res.SHA256)
+		urls, err := c.mediaURLs(ctx, refs, original, false)
 		if err != nil {
 			return nil, err
 		}
-		stream, err := c.downloadRange(ctx, raw, offset, length)
+		stream, err := c.downloadRange(ctx, urls[0], offset, length)
 		if !errors.Is(err, errLinkRejected) {
 			return stream, err
 		}
@@ -206,57 +199,94 @@ func (c *CloudClient) openRange(ctx context.Context, res model.Resource, offset,
 
 var errLinkRejected = errors.New("download authorization rejected")
 
-func (c *CloudClient) originalURL(ctx context.Context, ref galleryRef, digest string) (string, error) {
-	links, err := c.originalURLs(ctx, []galleryRef{ref})
+func (c *CloudClient) resourceRef(r model.Resource) (galleryRef, error) {
+	album, id, ok := strings.Cut(r.Locator, "|")
+	if !ok || album == "" || id == "" || r.SourceKey != c.key {
+		return galleryRef{}, fmt.Errorf("invalid gallery resource: %w", source.ErrNotFound)
+	}
+	return galleryRef{AlbumID: album, UniqueID: id}, nil
+}
+
+func (f cloudFile) matches(r model.Resource) bool {
+	return (r.Size < 0 || *f.Size == r.Size) && (r.SHA256 == "" || strings.EqualFold(r.SHA256, f.SHA256))
+}
+
+func (c *CloudClient) originalRefs(ctx context.Context, rs []model.Resource) ([]galleryRef, error) {
+	refs := make([]galleryRef, len(rs))
+	for i, r := range rs {
+		ref, err := c.resourceRef(r)
+		if err != nil {
+			return nil, err
+		}
+		refs[i] = ref
+	}
+	files, err := c.details(ctx, refs)
 	if err != nil {
-		return "", err
-	}
-	return links[ref.UniqueID].validated(digest)
-}
-
-type originalLink struct {
-	URL      string `json:"url"`
-	UniqueID string `json:"uniqueId"`
-	SHA256   string `json:"sha256"`
-}
-
-func (link originalLink) validated(digest string) (string, error) {
-	if link.URL == "" {
-		return "", fmt.Errorf("empty download link")
-	}
-	if link.SHA256 != "" && digest != "" && !strings.EqualFold(link.SHA256, digest) {
-		return "", fmt.Errorf("download digest changed; rescan the gallery")
-	}
-	return link.URL, nil
-}
-
-func (c *CloudClient) prepareDownload(ctx context.Context) error {
-	return c.postJSON(ctx, c.endpoints.PreProcess, map[string]any{"needToSignUrl": "", "httpMethod": "GET", "generateSignFlag": false}, nil)
-}
-
-func (c *CloudClient) originalURLs(ctx context.Context, refs []galleryRef) (map[string]originalLink, error) {
-	if err := c.prepareDownload(ctx); err != nil {
 		return nil, err
 	}
-	var reply struct {
-		URLs []originalLink `json:"urlList"`
+	for i, ref := range refs {
+		f := files[ref.UniqueID]
+		if !f.matches(rs[i]) {
+			return nil, fmt.Errorf("cloud file has changed; rescan the gallery")
+		}
+		refs[i].FileName, refs[i].OwnerAndUniqueID = f.FileName, f.OwnerAndUniqueID
+		refs[i].digest = rs[i].SHA256
 	}
-	if err := c.postJSON(ctx, c.endpoints.DownloadURL, map[string]any{"fileList": refs, "type": "0", "ownerId": nil}, &reply); err != nil {
-		return nil, err
-	}
-	links := make(map[string]originalLink, len(refs))
-	for _, link := range reply.URLs {
-		links[link.UniqueID] = link
-	}
-	if len(reply.URLs) != len(refs) || len(links) != len(refs) {
-		return nil, fmt.Errorf("received %d links for %d requests", len(reply.URLs), len(refs))
-	}
-	for _, ref := range refs {
-		if _, ok := links[ref.UniqueID]; !ok {
-			return nil, fmt.Errorf("missing or mismatched original download link")
+	return refs, nil
+}
+
+type rendition string
+
+const (
+	original     rendition = "0"
+	thumbnail    rendition = "1"
+	largePreview rendition = "2"
+)
+
+// The portal can reorder links. Originals must be complete, while missing
+// thumbnails are reported per item. Callers hold galleryMu through the GETs.
+func (c *CloudClient) mediaURLs(ctx context.Context, refs []galleryRef, kind rendition, retry bool) ([]string, error) {
+	if kind != thumbnail || retry {
+		if err := c.postJSON(ctx, c.endpoints.PreProcess, map[string]any{"needToSignUrl": "", "httpMethod": "GET", "generateSignFlag": false}, nil); err != nil {
+			return nil, err
 		}
 	}
-	return links, nil
+	params := map[string]any{"fileList": refs, "type": kind}
+	if kind == original {
+		params["ownerId"] = nil
+	} else {
+		size := 350
+		if kind == largePreview {
+			size = 1920
+		}
+		params["thumbType"], params["thumbWidth"], params["thumbHeight"] = "imgszexqu", size, size
+	}
+	var reply struct {
+		URLs []struct{ URL, UniqueID, SHA256 string } `json:"urlList"`
+	}
+	if err := c.postJSON(ctx, c.endpoints.DownloadURL, params, &reply); err != nil {
+		return nil, err
+	}
+	pending := make(map[string]int, len(refs))
+	for i, r := range refs {
+		pending[r.UniqueID] = i
+	}
+	urls := make([]string, len(refs))
+	for _, link := range reply.URLs {
+		i, ok := pending[link.UniqueID]
+		if !ok {
+			return nil, fmt.Errorf("mismatched gallery download link")
+		}
+		delete(pending, link.UniqueID)
+		if kind == original && (link.URL == "" || link.SHA256 != "" && refs[i].digest != "" && !strings.EqualFold(link.SHA256, refs[i].digest)) {
+			return nil, fmt.Errorf("invalid or changed original download link")
+		}
+		urls[i] = link.URL
+	}
+	if kind == original && (len(pending) > 0 || len(reply.URLs) != len(refs)) {
+		return nil, fmt.Errorf("missing original download link")
+	}
+	return urls, nil
 }
 
 func (c *CloudClient) download(ctx context.Context, raw string, offset int64) (io.ReadCloser, error) {
@@ -298,10 +328,7 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 		}
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-	if err != nil {
-		return nil, fmt.Errorf("invalid cloud download request")
-	}
+	req := cloud.Request{Client: &client, Label: "cloud download", URL: raw, Header: make(http.Header), AllowPartial: true, Check: checkDownload}
 	if same {
 		req.Header.Set("Referer", c.session.BaseURL+"/home")
 		if c.session.CSRFToken != "" {
@@ -309,16 +336,13 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 		}
 	}
 	if length > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
+		req.Range = fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)
 	} else if offset > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		req.Range = fmt.Sprintf("bytes=%d-", offset)
 	}
-	resp, err := client.Do(req)
+	resp, err := req.Do(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, &cloudTempErr{msg: "cloud download connection failed"}
+		return nil, err
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -332,7 +356,7 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
-				return nil, &cloudTempErr{msg: "interrupted while skipping download prefix"}
+				return nil, &cloud.TempError{Msg: "interrupted while skipping download prefix"}
 			}
 		}
 	case http.StatusPartialContent:
@@ -340,24 +364,22 @@ func (c *CloudClient) downloadRange(ctx context.Context, raw string, offset, len
 			resp.Body.Close()
 			return nil, fmt.Errorf("wrong gallery download range")
 		}
-	default:
-		resp.Body.Close()
-		switch {
-		case resp.StatusCode == 429 || resp.StatusCode >= 500:
-			return nil, &cloudTempErr{msg: fmt.Sprintf("download returned HTTP %d", resp.StatusCode), retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
-		case resp.StatusCode == 401 || resp.StatusCode == 403:
-			return nil, fmt.Errorf("%w (HTTP %d)", errLinkRejected, resp.StatusCode)
-		case resp.StatusCode == 404:
-			return nil, source.ErrNotFound
-		default:
-			return nil, fmt.Errorf("download returned HTTP %d", resp.StatusCode)
-		}
 	}
 	if length > 0 && strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
 		resp.Body.Close()
 		return nil, fmt.Errorf("unexpected metadata response")
 	}
 	return cloud.RetryStream{ReadCloser: resp.Body, Msg: "interrupted gallery download"}, nil
+}
+
+func checkDownload(resp *http.Response) error {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("%w (HTTP %d)", errLinkRejected, resp.StatusCode)
+	case http.StatusNotFound:
+		return source.ErrNotFound
+	}
+	return nil
 }
 
 // Revision combines the server version and both media counts. A missing

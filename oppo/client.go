@@ -20,10 +20,14 @@ import (
 )
 
 const (
-	countPath   = "/portal/h5/album/v1/getAlbumCount"
-	albumsPath  = "/portal/h5/album/v1/albumDirList"
-	membersPath = "/portal/h5/album/v1/albumDirDetail"
-	photosPath  = "/albumpc/v4/dayView"
+	signPath      = "/albumpc/v1/sign"
+	routePath     = "/albumpc/v1/getRoute"
+	thumbnailPath = "/albumpc/v2/getThumbnail"
+	downloadPath  = "/albumpc/v4/download_file"
+	countPath     = "/portal/h5/album/v1/getAlbumCount"
+	albumsPath    = "/portal/h5/album/v1/albumDirList"
+	membersPath   = "/portal/h5/album/v1/albumDirDetail"
+	photosPath    = "/albumpc/v4/dayView"
 )
 
 type Client struct {
@@ -34,11 +38,6 @@ type Client struct {
 	sign, bucket string
 	expires      time.Time
 }
-
-// Match the shared transfer package's retry contract without leaking URLs.
-type temporaryError struct{ error }
-
-func (temporaryError) Temporary() bool { return true }
 
 var errMediaRejected = errors.New("OPPO media request rejected")
 
@@ -83,52 +82,33 @@ func verify(ctx context.Context, s session) (*Client, error) {
 	return c, nil
 }
 
-func (c *Client) request(ctx context.Context, method, path, ctype string, body io.Reader, byteRange string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.s.API+path, body)
-	if err != nil {
-		return nil, errors.New("invalid OPPO request")
-	}
-	if byteRange != "" {
-		req.Header.Set("Range", byteRange)
-	}
-	req.Header.Set("User-Agent", c.s.Agent)
-	req.Header.Set("Referer", c.s.Origin+"/module.html")
-	req.Header.Set("Origin", c.s.Origin)
-	req.Header.Set("Accept-Language", "zh-CN")
-	if method == http.MethodPost {
+func (c *Client) request(ctx context.Context, path string, req cloud.Request) (*http.Response, error) {
+	req.Client, req.URL, req.Label, req.Cookies = c.http, c.s.API+path, "OPPO", c.s.Cookies
+	req.Header = http.Header{"User-Agent": {c.s.Agent}, "Referer": {c.s.Origin + "/module.html"}, "Origin": {c.s.Origin}, "Accept-Language": {"zh-CN"}}
+	post := req.Body != nil || req.Form != nil
+	if post {
+		req.Method = http.MethodPost
 		req.Header.Set("OCLOUD-AUTH-TERMINAL", "web")
-		req.Header.Set("Content-Type", ctype)
-		if ctype == "application/json" {
+		if req.Form != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+		} else {
+			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("OCLOUD-DIGITAL-ENVELOPE", "V2")
 		}
 	}
-	for _, ck := range c.s.Cookies {
-		if ck != nil && (ck.Path == "" || ck.Path == "/" || req.URL.Path == ck.Path || strings.HasPrefix(req.URL.Path, ck.Path+"/")) {
-			req.AddCookie(ck)
+	req.Check = func(resp *http.Response) error {
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			if !post {
+				return fmt.Errorf("%w (HTTP %d)", errMediaRejected, resp.StatusCode)
+			}
+			return ErrLogin
+		case http.StatusFound:
+			return ErrLogin
 		}
+		return nil
 	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, temporaryError{errors.New("OPPO network request failed")}
-	}
-	if resp.StatusCode != 200 && !(byteRange != "" && resp.StatusCode == 206) {
-		resp.Body.Close()
-		if method == http.MethodGet && (resp.StatusCode == 401 || resp.StatusCode == 403) {
-			return nil, fmt.Errorf("%w (HTTP %d)", errMediaRejected, resp.StatusCode)
-		}
-		if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 302 {
-			return nil, ErrLogin
-		}
-		err := fmt.Errorf("OPPO HTTP %d", resp.StatusCode)
-		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
-			return nil, temporaryError{err}
-		}
-		return nil, err
-	}
-	return resp, nil
+	return req.Do(ctx)
 }
 
 func (c *Client) post(ctx context.Context, path string, fields map[string]any) (json.RawMessage, error) {
@@ -149,7 +129,7 @@ func (c *Client) post(ctx context.Context, path string, fields map[string]any) (
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.request(ctx, "POST", path, "application/json", strings.NewReader(body), "")
+	resp, err := c.request(ctx, path, cloud.Request{Body: strings.NewReader(body)})
 	if err != nil {
 		return nil, err
 	}
@@ -197,9 +177,9 @@ func (c *Client) mediaAuth(ctx context.Context) (string, string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	for _, p := range []string{"/albumpc/v1/sign", "/albumpc/v1/getRoute"} {
+	for _, p := range []string{signPath, routePath} {
 		form := url.Values{"ctoken": {c.s.CToken.String()}, "TOKENKEY": {c.s.Token}, "nonce": {strconv.Itoa(int(uuid.New().ID() % 100000000))}, "requestId": {uuid.NewString()}}
-		resp, err := c.request(ctx, "POST", p, "application/x-www-form-urlencoded;charset=UTF-8", strings.NewReader(form.Encode()), "")
+		resp, err := c.request(ctx, p, cloud.Request{Form: form})
 		if err != nil {
 			return "", "", err
 		}
@@ -213,7 +193,7 @@ func (c *Client) mediaAuth(ctx context.Context) (string, string, error) {
 		if err != nil || result.ErrorCode != 0 {
 			return "", "", fmt.Errorf("OPPO media authorization failed (%d)", result.ErrorCode)
 		}
-		if p == "/albumpc/v1/sign" {
+		if p == signPath {
 			c.sign = result.Token
 		} else {
 			c.bucket = result.Route.Bucket

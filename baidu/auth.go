@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,22 +52,18 @@ func command(out, log io.Writer, sign signIn, transport http.RoundTripper) *cobr
 		c := newClient(s, transport)
 		key, err := c.identity(ctx)
 		if err != nil {
+			c.Close()
 			return cli.Connection{}, err
 		}
 		c.key = key
-		conn := cli.Connection{Client: c, Account: key}
-		if interactive {
-			conn.Save = func(dir string) error { return storage.SaveSession(dir, s) }
-		}
-		return conn, nil
+		return cli.SessionConnection(c, s, interactive), nil
 	}
 	cmd := cli.NewRoot(a)
 	cmd.Short = "Read Baidu Netdisk camera backups"
 	cmd.AddCommand(a.AuthCommand(func(login *cobra.Command) {
 		login.Flags().BoolVar(&browser, "browser", false, "Open the official login window instead of showing the QR code in the terminal")
 	}, func(dir string) error {
-		err := os.Remove(filepath.Join(dir, "session.json"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := storage.RemoveSession(dir); err != nil {
 			return err
 		}
 		return os.RemoveAll(filepath.Join(dir, "baidu-browser"))

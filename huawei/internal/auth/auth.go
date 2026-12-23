@@ -93,11 +93,7 @@ func Delete(configDir, profile string) error {
 	if !storage.ValidProfile(profile) {
 		return apperr.Usagef("invalid profile name %q", profile)
 	}
-	err := os.Remove(sessionPath(configDir, profile))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	return err
+	return storage.RemoveSession(storage.ProfileDir(configDir, profile))
 }
 
 // ExtractCSRF prefers the web portal shareToken over the older CSRFToken cookie.

@@ -15,13 +15,16 @@ import (
 	"strings"
 	"time"
 
+	media "github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/qr"
 )
 
 const (
-	account = "https://account.xiaomi.com"
-	cloud   = "https://i.mi.com"
-	qrPage  = account + "/fe/service/login/qrcode?_locale=zh_CN"
+	account      = "https://account.xiaomi.com"
+	cloud        = "https://i.mi.com"
+	galleryURL   = cloud + "/gallery/"
+	albumListURL = galleryURL + "user/album/list"
+	qrPage       = account + "/fe/service/login/qrcode?_locale=zh_CN"
 )
 
 type session struct {
@@ -33,7 +36,7 @@ type client struct{ http *http.Client }
 
 func newClient(rt http.RoundTripper) *client {
 	jar, _ := cookiejar.New(nil)
-	return &client{&http.Client{Transport: rt, Jar: jar, Timeout: 65 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &client{&http.Client{Transport: rt, Jar: jar, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if !trusted(req.URL) || len(via) >= 6 {
 			return errors.New("unexpected Xiaomi redirect")
 		}
@@ -48,29 +51,23 @@ func trusted(u *url.URL) bool {
 
 // Request URLs can contain one-time login secrets. Never return them in errors.
 func (c *client) get(ctx context.Context, raw string, dst any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-	if err != nil || !trusted(req.URL) {
-		return errors.New("invalid Xiaomi sign-in URL")
+	return c.query(ctx, raw, nil, dst)
+}
+
+func (c *client) query(ctx context.Context, raw string, params url.Values, dst any) error {
+	ctx, cancel := context.WithTimeout(ctx, 65*time.Second)
+	defer cancel()
+	referer := qrPage
+	if u, err := url.Parse(raw); err == nil && u.Host == "i.mi.com" {
+		referer = cloud + "/"
 	}
-	if req.URL.Host == "i.mi.com" {
-		req.Header.Set("Referer", cloud+"/")
-	} else {
-		req.Header.Set("Referer", qrPage)
-	}
-	resp, err := c.http.Do(req)
+	req := media.Request{Client: c.http, Label: "Xiaomi Cloud", URL: raw, Query: params, Trusted: trusted,
+		Header: http.Header{"Referer": {referer}}}
+	resp, err := req.Do(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return context.DeadlineExceeded
-		}
-		return errors.New("Xiaomi Cloud network request failed")
+		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("Xiaomi Cloud HTTP %d", resp.StatusCode)
-	}
 	if dst == nil {
 		return nil
 	}
@@ -97,7 +94,8 @@ func (c *client) issue(ctx context.Context) (challenge, error) {
 	var ch challenge
 	// Start at Xiaomi Cloud so its signed return URL is bound to this login.
 	var start struct{ Data struct{ LoginURL string } }
-	if err := c.get(ctx, cloud+"/api/user/login?ts="+millis()+"&followUp="+url.QueryEscape(cloud+"/")+"&_locale=zh_CN", &start); err != nil {
+	loginParams := url.Values{"ts": {millis()}, "followUp": {cloud + "/"}, "_locale": {"zh_CN"}}
+	if err := c.query(ctx, cloud+"/api/user/login", loginParams, &start); err != nil {
 		return ch, err
 	}
 	entry, err := url.Parse(start.Data.LoginURL)
@@ -115,7 +113,7 @@ func (c *client) issue(ctx context.Context) (challenge, error) {
 		return ch, errors.New("missing Xiaomi Cloud sign-in parameters")
 	}
 	q := url.Values{"sid": {"i.mi.com"}, "_locale": {"zh_CN"}, "_qrsize": {"480"}, "_sign": {params.Sign}, "qs": {params.QS}, "callback": {params.Callback}, "serviceParam": {params.ServiceParam}, "needTheme": {"false"}, "showActiveX": {"false"}, "_dc": {millis()}}
-	if err = c.get(ctx, account+"/longPolling/loginUrl?"+q.Encode(), &ch); err != nil {
+	if err = c.query(ctx, account+"/longPolling/loginUrl", q, &ch); err != nil {
 		return ch, err
 	}
 	if ch.Code == nil || *ch.Code != 0 || ch.Timeout <= 0 || ch.Timeout > 900 {
@@ -194,7 +192,7 @@ func (c *client) poll(ctx context.Context, lp string) (session, error) {
 				return session{}, fmt.Errorf("Xiaomi Cloud authorization failed: %w", err)
 			}
 			s := session{UserID: reply.UserID.String()}
-			u, _ := url.Parse(cloud + "/gallery/user/album/list")
+			u, _ := url.Parse(albumListURL)
 			for _, cookie := range c.http.Jar.Cookies(u) {
 				switch cookie.Name {
 				case "serviceToken":
@@ -227,7 +225,8 @@ func (c *client) check(ctx context.Context, s session) error {
 		Code *int
 		Data struct{ Albums []json.RawMessage }
 	}
-	if err := c.get(ctx, cloud+"/gallery/user/album/list?pageNum=0&pageSize=1&isShared=false&numOfThumbnails=0&ts="+millis(), &reply); err != nil {
+	params := url.Values{"pageNum": {"0"}, "pageSize": {"1"}, "isShared": {"false"}, "numOfThumbnails": {"0"}, "ts": {millis()}}
+	if err := c.query(ctx, albumListURL, params, &reply); err != nil {
 		return err
 	}
 	if reply.Code == nil || *reply.Code != 0 || reply.Data.Albums == nil {

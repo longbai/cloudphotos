@@ -252,8 +252,8 @@ func (m *Manifest) ResolveFailures(assetID, role, kind string) error {
 	return err
 }
 
-// FailureKey builds the key used by UnresolvedFailures.
-func FailureKey(assetID, role, kind string) string { return assetID + "\x00" + role + "\x00" + kind }
+// OutputKey identifies an output in both the export plan and the failure ledger.
+func OutputKey(assetID, role, kind string) string { return assetID + "\x00" + role + "\x00" + kind }
 
 // UnresolvedFailures returns the set of items whose latest attempt failed.
 func (m *Manifest) UnresolvedFailures() (map[string]bool, error) {
@@ -268,7 +268,7 @@ func (m *Manifest) UnresolvedFailures() (map[string]bool, error) {
 		if err := rows.Scan(&a, &r, &k); err != nil {
 			return nil, err
 		}
-		out[FailureKey(a, r, k)] = true
+		out[OutputKey(a, r, k)] = true
 	}
 	return out, rows.Err()
 }

@@ -26,7 +26,7 @@ type Client struct {
 	closeIdle        func()
 	session          session
 	albums           []camera
-	resources        map[string]model.Resource
+	resources        source.Originals
 	albumIndex, page int
 	pageStarts       map[string]bool
 }
@@ -58,33 +58,20 @@ func (c *Client) Capabilities(context.Context) (model.Capabilities, error) {
 	return model.Capabilities{Albums: true, CaptureTime: true, Range: true, Quality: true, Location: true, Places: true}, nil
 }
 
-func (c *Client) get(ctx context.Context, endpoint string, q url.Values, byteRange, ua string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+q.Encode(), nil)
-	if err != nil {
-		return nil, errors.New("invalid Baidu request")
-	}
-	req.Header.Set("User-Agent", ua)
-	req.Header.Set("Referer", home)
-	req.Header.Set("Accept-Encoding", "identity")
-	if byteRange != "" {
-		req.Header.Set("Range", byteRange)
-	}
+func (c *Client) request(endpoint string, q url.Values, ua string) cloud.Request {
+	req := cloud.Request{Client: c.http, Label: "Baidu Netdisk", URL: endpoint, Query: q, Check: checkResponse,
+		Header: http.Header{"User-Agent": {ua}, "Referer": {home}, "Accept-Encoding": {"identity"}}}
 	for name, value := range c.session.Cookies {
-		req.AddCookie(&http.Cookie{Name: name, Value: value})
+		req.Cookies = append(req.Cookies, &http.Cookie{Name: name, Value: value})
 	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, &cloud.TempError{Msg: "Baidu Netdisk network request failed"}
-	}
+	return req
+}
+
+func checkResponse(resp *http.Response) error {
 	if resp.StatusCode == 401 || resp.Request.URL.Hostname() == "passport.baidu.com" {
-		resp.Body.Close()
-		return nil, loginRequired()
+		return loginRequired()
 	}
 	if resp.StatusCode != 200 && resp.StatusCode != 206 {
-		defer resp.Body.Close()
 		var detail struct {
 			Code    int    `json:"error_code"`
 			Errno   int    `json:"errno"`
@@ -93,10 +80,10 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, byteRan
 		// Report numeric service errors only. Responses may contain signed URLs.
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&detail)
 		if detail.Errno == -9 {
-			return nil, errNotFound
+			return errNotFound
 		}
 		if detail.Errno == -6 {
-			return nil, loginRequired()
+			return loginRequired()
 		}
 		if detail.Code == 0 {
 			detail.Code = detail.Errno
@@ -104,19 +91,13 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, byteRan
 		if resp.StatusCode == http.StatusForbidden && detail.Code == 31326 {
 			if _, raw, ok := strings.Cut(detail.Message, "hitcode:"); ok {
 				if hit, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32); err == nil {
-					return nil, fmt.Errorf("Baidu Netdisk access denied (HTTP 403, code 31326, hitcode %d)", hit)
+					return fmt.Errorf("Baidu Netdisk access denied (HTTP 403, code 31326, hitcode %d)", hit)
 				}
 			}
 		}
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return nil, &cloud.TempError{
-				Msg:        fmt.Sprintf("Baidu Netdisk HTTP %d (code %d)", resp.StatusCode, detail.Code),
-				RetryDelay: cloud.ParseRetryAfter(resp.Header.Get("Retry-After")),
-			}
-		}
-		return nil, fmt.Errorf("Baidu Netdisk HTTP %d (code %d)", resp.StatusCode, detail.Code)
+		return cloud.StatusError(resp, fmt.Sprintf("Baidu Netdisk HTTP %d (code %d)", resp.StatusCode, detail.Code))
 	}
-	return resp, nil
+	return nil
 }
 
 var errNotFound = errors.New("Baidu Netdisk directory not found")
@@ -127,7 +108,7 @@ func (c *Client) api(ctx context.Context, method string, q url.Values, out any) 
 	q.Set("app_id", "250528")
 	q.Set("web", "1")
 	q.Set("clienttype", "0")
-	resp, err := c.get(ctx, home+"api/"+method, q, "", userAgent)
+	resp, err := c.request(home+"api/"+method, q, userAgent).Do(ctx)
 	if err != nil {
 		return err
 	}
@@ -307,9 +288,6 @@ func (c *Client) ListAssets(ctx context.Context, cursor string) ([]model.Asset, 
 	return assets, c.cursor(), nil
 }
 
-func (c *Client) ListResources(_ context.Context, id string) ([]model.Resource, error) {
-	if r, ok := c.resources[id]; ok {
-		return []model.Resource{r}, nil
-	}
-	return nil, source.ErrNotFound
+func (c *Client) ListResources(ctx context.Context, id string) ([]model.Resource, error) {
+	return c.resources.ListResources(ctx, id)
 }

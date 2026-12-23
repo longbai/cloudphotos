@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/qr"
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
@@ -41,23 +42,13 @@ func newPassportLogin(transport http.RoundTripper) *passportLogin {
 
 // Keep the one-time ticket and signed image URL out of diagnostics.
 func (p *passportLogin) get(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, passport+endpoint+"?"+params.Encode(), nil)
+	req := cloud.Request{Client: p.client, Label: "Baidu sign-in", URL: passport + endpoint, Query: params,
+		Header: http.Header{"Referer": {home}, "User-Agent": {userAgent}}}
+	resp, err := req.Do(ctx)
 	if err != nil {
-		return nil, errors.New("invalid Baidu sign-in request")
-	}
-	req.Header.Set("Referer", home)
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := p.client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errors.New("Baidu sign-in request failed")
+		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("Baidu sign-in request failed (HTTP %d)", resp.StatusCode)
-	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, errors.New("failed to read Baidu sign-in response")

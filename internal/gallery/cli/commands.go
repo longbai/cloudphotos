@@ -87,53 +87,20 @@ func (a *App) cmdList() *cobra.Command {
 				}
 				items = append(items, r)
 			}
-			switch fmtMode {
-			case "json":
+			if fmtMode == "json" {
 				return a.WriteJSON(clioutput.List(items))
-			case "jsonl":
-				out := make([]any, len(items))
-				for i := range items {
-					out[i] = items[i]
-				}
-				return a.writeJSONL(out)
-			case "csv":
-				var rows [][]string
-				for _, r := range items {
-					kind, ls, cnt := "", "", ""
-					if r.Kind != nil {
-						kind = *r.Kind
-					}
-					if r.LastScan != nil {
-						ls = *r.LastScan
-					}
-					if r.Items != nil {
-						cnt = strconv.Itoa(*r.Items)
-					}
-					rows = append(rows, []string{r.Profile, kind, strings.Join(r.Sources, ";"), ls, cnt})
-				}
-				return a.writeCSV([]string{"profile", "kind", "sources", "last_scan", "items"}, rows)
-			default:
-				if len(items) == 0 {
-					fmt.Fprintln(a.Out, "No profiles configured.")
-					return nil
-				}
-				tw := a.newTabWriter()
-				fmt.Fprintln(tw, "PROFILE\tKIND\tITEMS\tLAST_SCAN\tSOURCES")
-				for _, r := range items {
-					kind, ls, cnt := "-", "-", "-"
-					if r.Kind != nil {
-						kind = *r.Kind
-					}
-					if r.LastScan != nil {
-						ls = *r.LastScan
-					}
-					if r.Items != nil {
-						cnt = strconv.Itoa(*r.Items)
-					}
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Profile, kind, cnt, ls, strings.Join(r.Sources, ", "))
-				}
-				return tw.Flush()
 			}
+			if fmtMode == "text" && len(items) == 0 {
+				fmt.Fprintln(a.Out, "No profiles configured.")
+			}
+			if fmtMode == "csv" {
+				return writeRows(a, fmtMode, []string{"profile", "kind", "sources", "last_scan", "items"}, items, func(r row) []string {
+					return []string{r.Profile, display(r.Kind, ""), strings.Join(r.Sources, ";"), display(r.LastScan, ""), display(r.Items, "")}
+				})
+			}
+			return writeRows(a, fmtMode, []string{"profile", "kind", "items", "last_scan", "sources"}, items, func(r row) []string {
+				return []string{r.Profile, display(r.Kind, "-"), display(r.Items, "-"), display(r.LastScan, "-"), strings.Join(r.Sources, ", ")}
+			})
 		},
 	}
 }
@@ -214,11 +181,8 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest bool) error {
 		if err != nil {
 			return err
 		}
-		src, err = source.OpenAll(b.Paths)
-		if err != nil {
-			return err
-		}
-	} else if b != nil && b.Kind == catalog.KindOffline {
+	}
+	if b != nil && b.Kind == catalog.KindOffline {
 		if cmd.Name() == "login" {
 			return apperr.Usagef("offline profile; use a separate --profile for cloud login")
 		}
@@ -226,6 +190,7 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest bool) error {
 		if err != nil {
 			return err
 		}
+		defer src.Close()
 	} else {
 		// Cloud source (unbound profile or bound to cloud)
 		client, key, cleanup, err := a.OpenGallery(cmd.Context(), b, cmd.Name() == "login")
@@ -239,9 +204,7 @@ func (a *App) RunScan(cmd *cobra.Command, sources []string, digest bool) error {
 		}
 		src = client
 	}
-	if b.Kind == catalog.KindOffline {
-		defer src.Close()
-	}
+
 	cloud, isCloud := src.(source.MetadataSource)
 	var progress func(int)
 	if f, ok := a.Err.(*os.File); ok && isatty.IsTerminal(f.Fd()) && b.Kind == catalog.KindCloud {
@@ -534,11 +497,10 @@ func (a *App) cmdAlbums() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, _, snap, err := a.loadSnapshot(cmd)
+			snap, err := a.snapshot(cmd)
 			if err != nil {
 				return err
 			}
-			defer c.Close()
 
 			type row struct {
 				SchemaVersion int    `json:"schema_version"`
@@ -553,39 +515,23 @@ func (a *App) cmdAlbums() *cobra.Command {
 			if size {
 				sort.SliceStable(items, func(i, j int) bool { return items[i].Count > items[j].Count })
 			}
-			switch fmtMode {
-			case "json":
+			if fmtMode == "json" {
 				result := clioutput.List(items)
 				result["supported"] = snap.Caps.Albums
 				return a.WriteJSON(result)
-			case "jsonl":
-				out := make([]any, len(items))
-				for i := range items {
-					out[i] = items[i]
-				}
-				return a.writeJSONL(out)
-			case "csv":
-				var rows [][]string
-				for _, al := range items {
-					rows = append(rows, []string{al.ID, al.Name, strconv.Itoa(al.Count)})
-				}
-				return a.writeCSV([]string{"id", "name", "count"}, rows)
-			default:
+			}
+			if fmtMode == "text" {
 				if !snap.Caps.Albums {
 					fmt.Fprintln(a.Out, "This source does not provide album metadata.")
 					return nil
 				}
 				if len(items) == 0 {
 					fmt.Fprintln(a.Out, "No albums.")
-					return nil
 				}
-				tw := a.newTabWriter()
-				fmt.Fprintln(tw, "ID\tNAME\tCOUNT")
-				for _, al := range items {
-					fmt.Fprintf(tw, "%s\t%s\t%d\n", al.ID, al.Name, al.Count)
-				}
-				return tw.Flush()
 			}
+			return writeRows(a, fmtMode, []string{"id", "name", "count"}, items, func(al row) []string {
+				return []string{al.ID, al.Name, strconv.Itoa(al.Count)}
+			})
 		},
 	}
 	cmd.Flags().BoolVarP(&size, "size", "s", false, "Sort by descending number of items")
@@ -604,11 +550,10 @@ func (a *App) cmdFacet(name, short string, capOK func(model.Capabilities) bool, 
 			if err != nil {
 				return err
 			}
-			c, _, snap, err := a.loadSnapshot(cmd)
+			snap, err := a.snapshot(cmd)
 			if err != nil {
 				return err
 			}
-			defer c.Close()
 
 			if !capOK(snap.Caps) {
 				return apperr.Usagef("%s is not supported by this source (see info --capabilities)", name)
@@ -627,33 +572,15 @@ func (a *App) cmdFacet(name, short string, capOK func(model.Capabilities) bool, 
 				}
 			}
 			items := clioutput.Counts(counts)
-			switch fmtMode {
-			case "json":
+			if fmtMode == "json" {
 				return a.WriteJSON(clioutput.List(items))
-			case "jsonl":
-				out := make([]any, len(items))
-				for i := range items {
-					out[i] = items[i]
-				}
-				return a.writeJSONL(out)
-			case "csv":
-				var rows [][]string
-				for _, r := range items {
-					rows = append(rows, []string{r.Value, strconv.Itoa(r.Count)})
-				}
-				return a.writeCSV([]string{name, "count"}, rows)
-			default:
-				if len(items) == 0 {
-					fmt.Fprintf(a.Out, "No %s.\n", name)
-					return nil
-				}
-				tw := a.newTabWriter()
-				fmt.Fprintf(tw, "%s\tCOUNT\n", strings.ToUpper(name))
-				for _, r := range items {
-					fmt.Fprintf(tw, "%s\t%d\n", r.Value, r.Count)
-				}
-				return tw.Flush()
 			}
+			if fmtMode == "text" && len(items) == 0 {
+				fmt.Fprintf(a.Out, "No %s.\n", name)
+			}
+			return writeRows(a, fmtMode, []string{name, "count"}, items, func(r clioutput.Count) []string {
+				return []string{r.Value, strconv.Itoa(r.Count)}
+			})
 		},
 	}
 }
@@ -744,20 +671,9 @@ func (a *App) cmdQuery() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, _, snap, err := a.loadSnapshot(cmd)
+			snap, res, err := a.selected(cmd, opts, mute)
 			if err != nil {
 				return err
-			}
-			defer c.Close()
-
-			res, err := filters.Apply(snap, opts)
-			if err != nil {
-				return err
-			}
-			if !mute {
-				for _, note := range res.Notes {
-					fmt.Fprintf(a.Err, "note: %s\n", note)
-				}
 			}
 			fileCount := 0
 			for _, as := range res.Assets {
@@ -845,90 +761,57 @@ func (a *App) cmdQuery() *cobra.Command {
 				return r
 			}
 
-			switch fmtMode {
-			case "json":
-				items := make([]queryRowJSON, 0, len(res.Assets))
-				for _, as := range res.Assets {
-					items = append(items, buildRow(as))
+			if fmtMode == "json" || fmtMode == "jsonl" {
+				items := make([]queryRowJSON, len(res.Assets))
+				for i, as := range res.Assets {
+					items[i] = buildRow(as)
 				}
-				return a.WriteJSON(map[string]any{
-					"schema_version": model.SchemaVersion,
-					"count":          len(items),
-					"files":          fileCount,
-					"items":          items,
-				})
-			case "jsonl":
-				out := make([]any, 0, len(res.Assets))
-				for _, as := range res.Assets {
-					out = append(out, buildRow(as))
+				if fmtMode == "jsonl" {
+					return writeJSONL(a, items)
 				}
-				return a.writeJSONL(out)
-			case "csv":
-				var rows [][]string
-				for _, as := range res.Assets {
-					sz := ""
-					if s := as.PrimarySize(); s >= 0 {
-						sz = strconv.FormatInt(s, 10)
-					}
-					fav := ""
-					if as.Favorite != nil {
-						fav = strconv.FormatBool(*as.Favorite)
-					}
-					row := []string{as.ID, as.TakenLocal, as.TakenOffset, as.Type, as.Name, sz, strconv.Itoa(len(as.Resources)), fav}
-					if details {
-						row = append(row, strings.Join(as.AlbumNames, ", "), strings.Join(as.Places, ", "), coordinate(as.Latitude), coordinate(as.Longitude), strings.Join(as.Keywords, ", "), strings.Join(as.Persons, ", "), strings.Join(as.Labels, ", "), optional(as.Title), optional(as.Description))
-					}
-					rows = append(rows, row)
-				}
+				result := clioutput.List(items)
+				result["files"] = fileCount
+				return a.WriteJSON(result)
+			}
+			if fmtMode == "csv" {
 				header := []string{"id", "taken_local", "taken_offset", "type", "name", "size", "files", "favorite"}
 				if details {
 					header = append(header, "albums", "places", "latitude", "longitude", "keywords", "persons", "labels", "title", "description")
 				}
-				return a.writeCSV(header, rows)
-			default:
-				if len(res.Assets) == 0 {
-					return nil
-				}
-				tw := a.newTabWriter()
-				if details {
-					fmt.Fprintln(tw, "ID\tTAKEN\tTYPE\tNAME\tFILES\tALBUMS\tCOMPONENTS\tPLACES")
-					for _, as := range res.Assets {
-						taken := "-"
-						if as.TakenLocal != "" {
-							taken = as.TakenLocal + as.TakenOffset
-						}
-						var alNames, compNames []string
-						for _, id := range as.AlbumIDs {
-							if al := snap.AlbumByID(id); al != nil {
-								alNames = append(alNames, al.Name)
-							} else {
-								alNames = append(alNames, id)
-							}
-						}
-						for _, rs := range as.Resources {
-							compNames = append(compNames, fmt.Sprintf("%s:%s(%s)", rs.Role, rs.Name, rs.Quality))
-						}
-						fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
-							as.ID, taken, as.Type, as.Name, len(as.Resources),
-							strings.Join(alNames, ","), strings.Join(compNames, ","), strings.Join(as.Places, ","))
+				return writeRows(a, fmtMode, header, res.Assets, func(as *model.Asset) []string {
+					row := []string{as.ID, as.TakenLocal, as.TakenOffset, as.Type, as.Name, display(sizePtr(as.PrimarySize()), ""), strconv.Itoa(len(as.Resources)), display(as.Favorite, "")}
+					if details {
+						row = append(row, strings.Join(as.AlbumNames, ", "), strings.Join(as.Places, ", "), display(as.Latitude, ""), display(as.Longitude, ""), strings.Join(as.Keywords, ", "), strings.Join(as.Persons, ", "), strings.Join(as.Labels, ", "), display(as.Title, ""), display(as.Description, ""))
 					}
-				} else {
-					fmt.Fprintln(tw, "ID\tTAKEN\tTYPE\tNAME\tSIZE\tFILES")
-					for _, as := range res.Assets {
-						taken := "-"
-						if as.TakenLocal != "" {
-							taken = as.TakenLocal + as.TakenOffset
-						}
-						sz := "-"
-						if s := as.PrimarySize(); s >= 0 {
-							sz = strconv.FormatInt(s, 10)
-						}
-						fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n",
-							as.ID, taken, as.Type, as.Name, sz, len(as.Resources))
-					}
-				}
-				return tw.Flush()
+					return row
+				})
 			}
+			header := []string{"id", "taken", "type", "name", "size", "files"}
+			if details {
+				header = []string{"id", "taken", "type", "name", "files", "albums", "components", "places"}
+			}
+			return writeRows(a, fmtMode, header, res.Assets, func(as *model.Asset) []string {
+				taken := "-"
+				if as.TakenLocal != "" {
+					taken = as.TakenLocal + as.TakenOffset
+				}
+				row := []string{as.ID, taken, as.Type, as.Name}
+				files := strconv.Itoa(len(as.Resources))
+				if !details {
+					return append(row, display(sizePtr(as.PrimarySize()), "-"), files)
+				}
+				var albums, components []string
+				for _, id := range as.AlbumIDs {
+					if al := snap.AlbumByID(id); al != nil {
+						id = al.Name
+					}
+					albums = append(albums, id)
+				}
+				for _, rs := range as.Resources {
+					components = append(components, fmt.Sprintf("%s:%s(%s)", rs.Role, rs.Name, rs.Quality))
+				}
+				return append(row, files, strings.Join(albums, ","), strings.Join(components, ","), strings.Join(as.Places, ","))
+			})
 		},
 	}
 	a.addFilterFlags(cmd, &opts)
@@ -971,20 +854,10 @@ func (a *App) cmdTemplate() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c, _, snap, err := a.loadSnapshot(cmd)
+			_, res, err := a.selected(cmd, opts, false)
 			if err != nil {
 				return err
 			}
-			defer c.Close()
-
-			res, err := filters.Apply(snap, opts)
-			if err != nil {
-				return err
-			}
-			for _, note := range res.Notes {
-				fmt.Fprintf(a.Err, "note: %s\n", note)
-			}
-
 			if text != nil {
 				for _, as := range res.Assets {
 					fmt.Fprintln(a.Out, text.Text(as))
@@ -1018,35 +891,23 @@ func (a *App) cmdTemplate() *cobra.Command {
 					})
 				}
 			}
-			switch fmtMode {
-			case "json":
+			if fmtMode == "json" {
 				return a.WriteJSON(map[string]any{"schema_version": model.SchemaVersion, "items": items})
-			case "jsonl":
-				out := make([]any, len(items))
-				for i := range items {
-					out[i] = items[i]
-				}
-				return a.writeJSONL(out)
-			case "csv":
-				var rows [][]string
-				for _, r := range items {
-					rows = append(rows, []string{r.AssetID, r.Role, r.Path, strings.Join(r.MissingFields, ";")})
-				}
-				return a.writeCSV([]string{"asset_id", "role", "path", "missing_fields"}, rows)
-			default:
-				tw := a.newTabWriter()
-				if len(items) > 0 {
-					fmt.Fprintln(tw, "ASSET_ID\tROLE\tPATH\tMISSING")
-				}
-				for _, r := range items {
-					miss := "-"
+			}
+			header := []string{"asset_id", "role", "path", "missing_fields"}
+			if fmtMode == "text" {
+				header[3] = "missing"
+			}
+			return writeRows(a, fmtMode, header, items, func(r row) []string {
+				miss := strings.Join(r.MissingFields, ";")
+				if fmtMode == "text" {
+					miss = "-"
 					if len(r.MissingFields) > 0 {
 						miss = strings.Join(r.MissingFields, ",")
 					}
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.AssetID, r.Role, r.Path, miss)
 				}
-				return tw.Flush()
-			}
+				return []string{r.AssetID, r.Role, r.Path, miss}
+			})
 		},
 	}
 	a.addFilterFlags(cmd, &opts)
@@ -1194,17 +1055,11 @@ func (a *App) cmdExport() *cobra.Command {
 				reportW = reportFile
 			}
 
-			skipRoles := map[string]bool{}
-			if originalOnly || skipEdited {
-				skipRoles[model.RoleEdited] = true
+			skipRoles := map[string]bool{
+				model.RoleEdited:    originalOnly || skipEdited,
+				model.RoleLiveVideo: originalOnly || skipLive,
+				model.RoleRaw:       originalOnly || skipRaw,
 			}
-			if originalOnly || skipLive {
-				skipRoles[model.RoleLiveVideo] = true
-			}
-			if originalOnly || skipRaw {
-				skipRoles[model.RoleRaw] = true
-			}
-
 			sum, runErr := exporter.Run(cmd.Context(), exporter.Config{
 				Dest:            dest,
 				Src:             src,
@@ -1332,16 +1187,10 @@ func (a *App) cmdVerify() *cobra.Command {
 
 			switch fmtMode {
 			case "json":
-				if err := a.WriteJSON(map[string]any{
-					"schema_version": model.SchemaVersion,
-					"dest":           res.Dest,
-					"total":          res.Total,
-					"ok":             res.OK,
-					"missing":        res.Missing,
-					"corrupted":      res.Corrupted,
-					"unreadable":     res.Unreadable,
-					"entries":        res.Entries,
-				}); err != nil {
+				if err := a.WriteJSON(struct {
+					SchemaVersion int `json:"schema_version"`
+					*manifest.VerifyResult
+				}{model.SchemaVersion, res}); err != nil {
 					return err
 				}
 			case "jsonl":
@@ -1361,22 +1210,14 @@ func (a *App) cmdVerify() *cobra.Command {
 						"error":           e.Error,
 					})
 				}
-				if err := a.writeJSONL(out); err != nil {
+				if err := writeJSONL(a, out); err != nil {
 					return err
 				}
 			case "csv":
-				var rows [][]string
-				for _, e := range res.Entries {
-					actSz := ""
-					if e.ActualSize != nil {
-						actSz = strconv.FormatInt(*e.ActualSize, 10)
-					}
-					rows = append(rows, []string{
-						e.Status, e.AssetID, e.Role, e.Kind, e.Path,
-						strconv.FormatInt(e.ExpectedSize, 10), actSz, e.ExpectedSHA256, e.ActualSHA256, e.Error,
-					})
-				}
-				if err := a.writeCSV([]string{"status", "asset_id", "role", "kind", "path", "expected_size", "actual_size", "expected_sha256", "actual_sha256", "error"}, rows); err != nil {
+				header := []string{"status", "asset_id", "role", "kind", "path", "expected_size", "actual_size", "expected_sha256", "actual_sha256", "error"}
+				if err := writeRows(a, fmtMode, header, res.Entries, func(e manifest.VerifyEntry) []string {
+					return []string{e.Status, e.AssetID, e.Role, e.Kind, e.Path, strconv.FormatInt(e.ExpectedSize, 10), display(e.ActualSize, ""), e.ExpectedSHA256, e.ActualSHA256, e.Error}
+				}); err != nil {
 					return err
 				}
 			default:

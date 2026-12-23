@@ -323,23 +323,6 @@ func (c *Catalog) WriteAlbums(scanID int64, albums []model.Album) error {
 	return tx.Commit()
 }
 
-func nullBool(b *bool) any {
-	if b == nil {
-		return nil
-	}
-	if *b {
-		return 1
-	}
-	return 0
-}
-
-func nullStr(s *string) any {
-	if s == nil {
-		return nil
-	}
-	return *s
-}
-
 func nullList(l []string) any {
 	if l == nil {
 		return nil
@@ -355,25 +338,14 @@ func emptyNull(s string) any {
 	return s
 }
 
-func nullFloat(f *float64) any {
-	if f == nil {
-		return nil
-	}
-	return *f
-}
-
 func insertAsset(tx *sql.Tx, scanID int64, a *model.Asset) error {
-	missing := 0
-	if a.Missing {
-		missing = 1
-	}
 	_, err := tx.Exec(`INSERT OR REPLACE INTO assets(scan_id,id,name,type,taken_local,taken_offset,latitude,longitude,favorite,edited,live,screenshot,has_raw,
 		title,description,keywords,persons,places,labels,missing,source_key,gps_from_listing) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		scanID, a.ID, a.Name, a.Type, emptyNull(a.TakenLocal), emptyNull(a.TakenOffset),
-		nullFloat(a.Latitude), nullFloat(a.Longitude),
-		nullBool(a.Favorite), nullBool(a.Edited), nullBool(a.Live), nullBool(a.Screenshot), nullBool(a.HasRaw),
-		nullStr(a.Title), nullStr(a.Description), nullList(a.Keywords), nullList(a.Persons), nullList(a.Places), nullList(a.Labels),
-		missing, a.SourceKey, a.GPSFromListing)
+		a.Latitude, a.Longitude,
+		a.Favorite, a.Edited, a.Live, a.Screenshot, a.HasRaw,
+		a.Title, a.Description, nullList(a.Keywords), nullList(a.Persons), nullList(a.Places), nullList(a.Labels),
+		a.Missing, a.SourceKey, a.GPSFromListing)
 	if err != nil {
 		return err
 	}

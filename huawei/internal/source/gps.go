@@ -3,11 +3,9 @@ package source
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"strings"
-	"time"
 
+	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/apperr"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
 	"github.com/longbai/cloudphotos/internal/gallery/source"
@@ -15,7 +13,7 @@ import (
 
 func (c *CloudClient) gpsBytes(ctx context.Context, r model.Resource, start, n int64, raw string) ([]byte, error) {
 	b := make([]byte, n)
-	for attempt := 0; ; attempt++ {
+	err := retryRead(ctx, 2, func() error {
 		var stream io.ReadCloser
 		var err error
 		if raw != "" {
@@ -23,67 +21,29 @@ func (c *CloudClient) gpsBytes(ctx context.Context, r model.Resource, start, n i
 		} else {
 			stream, err = c.openRange(ctx, r, start, n)
 		}
-		if err == nil {
-			_, err = io.ReadFull(stream, b)
-			stream.Close()
-			if err == nil {
-				return b, nil
-			}
+		if err != nil {
+			return err
 		}
-		var tmp *cloudTempErr
-		if attempt >= 2 || !errors.As(err, &tmp) {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(max(time.Second<<attempt, tmp.retryAfter)):
-		}
+		defer stream.Close()
+		_, err = io.ReadFull(stream, b)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
+	return b, nil
 }
 
-// GPS reads bounded ranges only. An error leaves this resource eligible for retry.
-func (c *CloudClient) GPS(ctx context.Context, r model.Resource) (*float64, *float64, error) {
-	x := c.readGPS(ctx, r, "")
-	return x.Lat, x.Lon, x.Err
-}
 func (c *CloudClient) readGPS(ctx context.Context, r model.Resource, raw string) source.MetadataReading {
 	return source.ReadMetadata(r, func(start, n int64) ([]byte, error) { return c.gpsBytes(ctx, r, start, n, raw) })
 }
+
 func (c *CloudClient) gpsLinks(ctx context.Context, rs []model.Resource) ([]string, error) {
-	refs := make([]galleryRef, len(rs))
-	for i, r := range rs {
-		album, id, ok := strings.Cut(r.Locator, "|")
-		if !ok || album == "" || id == "" || r.SourceKey != c.key {
-			return nil, fmt.Errorf("invalid GPS resource")
-		}
-		refs[i] = galleryRef{AlbumID: album, UniqueID: id}
-	}
-	files, err := c.details(ctx, refs)
+	refs, err := c.originalRefs(ctx, rs)
 	if err != nil {
 		return nil, err
 	}
-	for i, ref := range refs {
-		f := files[ref.UniqueID]
-		r := rs[i]
-		if *f.Size != r.Size || r.SHA256 != "" && !strings.EqualFold(f.SHA256, r.SHA256) {
-			return nil, fmt.Errorf("gallery changed during GPS scan")
-		}
-		refs[i].FileName = f.FileName
-		refs[i].OwnerAndUniqueID = f.OwnerAndUniqueID
-	}
-	links, err := c.originalURLs(ctx, refs)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, len(rs))
-	for i, ref := range refs {
-		out[i], err = links[ref.UniqueID].validated(rs[i].SHA256)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return c.mediaURLs(ctx, refs, original, false)
 }
 
 // ReadMetadataBatch keeps session preparation serialized, then shares the prepared
@@ -114,7 +74,7 @@ func (c *CloudClient) ReadMetadataBatch(ctx context.Context, rs []model.Resource
 	if err != nil {
 		c.galleryMu.Unlock()
 		// Isolate stale IDs or a server which only accepts smaller batches.
-		var temp *cloudTempErr
+		var temp *cloud.TempError
 		if ctx.Err() == nil && apperr.Code(err) != apperr.Login && !errors.As(err, &temp) {
 			mid := len(rs) / 2
 			left := c.ReadMetadataBatch(ctx, rs[:mid], workers)

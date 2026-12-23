@@ -4,58 +4,48 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"sync"
+	"slices"
 
 	"github.com/longbai/cloudphotos/internal/cloud"
 	"github.com/longbai/cloudphotos/internal/gallery/model"
+	"github.com/longbai/cloudphotos/internal/gallery/source"
 )
 
 // Previews requests the web gallery's list or LCD rendition, never type 0.
 // Preserve input order and per-item errors even when Huawei returns links out of order.
 func (c *CloudClient) Previews(ctx context.Context, resources []model.Resource, large bool) ([]cloud.Preview, error) {
-	out := make([]cloud.Preview, len(resources))
-	if len(resources) == 0 {
-		return out, nil
+	out := make([]cloud.Preview, 0, len(resources))
+	kind := thumbnail
+	if large {
+		kind = largePreview
 	}
-	const maxBatch = 12
-	for start := 0; start < len(resources); start += maxBatch {
-		end := min(start+maxBatch, len(resources))
-		part, err := c.previewsChunk(ctx, resources[start:end], large)
+	for chunk := range slices.Chunk(resources, 12) {
+		part, err := c.previewsChunk(ctx, chunk, kind)
 		if err != nil {
 			return nil, err
 		}
-		copy(out[start:end], part)
+		out = append(out, part...)
 	}
 	return out, nil
 }
 
-func (c *CloudClient) previewsChunk(ctx context.Context, resources []model.Resource, large bool) ([]cloud.Preview, error) {
-	result := make([]cloud.Preview, len(resources))
+func (c *CloudClient) previewsChunk(ctx context.Context, rs []model.Resource, kind rendition) ([]cloud.Preview, error) {
+	out := make([]cloud.Preview, len(rs))
 	var refs []galleryRef
-	var refIdx []int
-	seen := map[string]int{}
-	indexMap := make([]int, len(resources))
-	for i := range indexMap {
-		indexMap[i] = -1
-	}
-	for i, r := range resources {
-		album, id, ok := strings.Cut(r.Locator, "|")
-		if !ok || album == "" || id == "" || r.SourceKey != c.key {
-			result[i].Err = fmt.Errorf("invalid preview resource")
+	positions := map[string][]int{}
+	for i, r := range rs {
+		ref, err := c.resourceRef(r)
+		if err != nil {
+			out[i].Err = err
 			continue
 		}
-		if pos, dup := seen[id]; dup {
-			indexMap[i] = pos
-			continue
+		if positions[ref.UniqueID] == nil {
+			refs = append(refs, ref)
 		}
-		seen[id] = len(refs)
-		indexMap[i] = len(refs)
-		refs = append(refs, galleryRef{AlbumID: album, UniqueID: id})
-		refIdx = append(refIdx, i)
+		positions[ref.UniqueID] = append(positions[ref.UniqueID], i)
 	}
 	if len(refs) == 0 {
-		return result, nil
+		return out, nil
 	}
 	c.galleryMu.Lock()
 	defer c.galleryMu.Unlock()
@@ -63,115 +53,56 @@ func (c *CloudClient) previewsChunk(ctx context.Context, resources []model.Resou
 	if err != nil {
 		return nil, err
 	}
-	var active []galleryRef
-	activePos := map[int]int{}
-	for k, ref := range refs {
-		r := resources[refIdx[k]]
-		f, ok := files[ref.UniqueID]
-		if !ok {
-			for i, pos := range indexMap {
-				if pos == k {
-					result[i].Err = fmt.Errorf("preview resource not found")
-				}
-			}
-			continue
-		}
-		if r.Size >= 0 && *f.Size != r.Size || r.SHA256 != "" && !strings.EqualFold(f.SHA256, r.SHA256) {
-			for i, pos := range indexMap {
-				if pos == k {
-					result[i].Err = fmt.Errorf("cloud file changed; rescan before previewing")
-				}
-			}
-			continue
-		}
-		ref.FileName = f.FileName
-		activePos[k] = len(active)
-		active = append(active, ref)
-	}
-	if len(active) == 0 {
-		return result, nil
-	}
-	batchRes, err := c.previewBatch(ctx, active, large, false)
-	if err != nil {
-		return nil, err
-	}
-	// A download link can expire independently of the account session.
-	// Refresh only rejected links once, after both download workers finish.
-	var retry []galleryRef
-	var indices []int
-	for i, item := range batchRes {
-		if errors.Is(item.Err, errLinkRejected) {
-			retry = append(retry, active[i])
-			indices = append(indices, i)
-		}
-	}
-	if len(retry) > 0 && ctx.Err() == nil {
-		refreshed, err := c.previewBatch(ctx, retry, large, true)
-		for j, i := range indices {
-			if err != nil {
-				batchRes[i].Err = fmt.Errorf("%w; preview link refresh failed: %v", batchRes[i].Err, err)
+	active := refs[:0]
+	for _, ref := range refs {
+		f := files[ref.UniqueID]
+		valid := positions[ref.UniqueID][:0]
+		for _, i := range positions[ref.UniqueID] {
+			if rs[i].Locator != f.AlbumID+"|"+f.UniqueID || !f.matches(rs[i]) {
+				out[i].Err = fmt.Errorf("cloud file changed; rescan before previewing")
 			} else {
-				batchRes[i] = refreshed[j]
+				valid = append(valid, i)
 			}
 		}
-	}
-	for i, k := range indexMap {
-		if pos, ok := activePos[k]; ok {
-			result[i] = batchRes[pos]
+		if len(valid) > 0 {
+			positions[ref.UniqueID] = valid
+			ref.FileName = f.FileName
+			active = append(active, ref)
 		}
 	}
-	return result, nil
-}
-
-// Called under galleryMu. Keep preparation, link lookup and GETs on the same jar.
-func (c *CloudClient) previewBatch(ctx context.Context, refs []galleryRef, large, retry bool) ([]cloud.Preview, error) {
-	if large || retry {
-		if err := c.prepareDownload(ctx); err != nil {
+	// Retry only rejected links, after both workers have finished.
+	for retrying := false; len(active) > 0; retrying = true {
+		urls, err := c.mediaURLs(ctx, active, kind, retrying)
+		if err != nil && !retrying {
 			return nil, err
 		}
-	}
-	kind, size := "1", 350
-	if large {
-		kind, size = "2", 1920
-	}
-	var reply struct {
-		URLs []originalLink `json:"urlList"`
-	}
-	err := c.postJSON(ctx, c.endpoints.DownloadURL, map[string]any{"fileList": refs, "type": kind, "thumbType": "imgszexqu", "thumbWidth": size, "thumbHeight": size}, &reply)
-	if err != nil {
-		return nil, err
-	}
-	links := make(map[string]string, len(refs))
-	for _, ref := range refs {
-		links[ref.UniqueID] = ""
-	}
-	for _, u := range reply.URLs {
-		if prev, ok := links[u.UniqueID]; !ok || prev != "" {
-			return nil, fmt.Errorf("mismatched preview link")
-		}
-		links[u.UniqueID] = u.URL
-	}
-	result := make([]cloud.Preview, len(refs))
-	jobs := make(chan int, len(refs))
-	for i := range refs {
-		jobs <- i
-	}
-	close(jobs)
-	var wg sync.WaitGroup
-	for range min(2, len(refs)) {
-		wg.Go(func() {
-			for i := range jobs {
-				url := links[refs[i].UniqueID]
-				if url == "" {
-					result[i].Err = fmt.Errorf("preview unavailable")
-					continue
-				}
-				result[i].Data, result[i].Err = c.previewJPEG(ctx, url, large)
+		source.ParallelFor(len(active), 2, func(i int) {
+			indices := positions[active[i].UniqueID]
+			var result cloud.Preview
+			switch {
+			case err != nil:
+				result.Err = fmt.Errorf("%w; preview link refresh failed: %v", out[indices[0]].Err, err)
+			case urls[i] == "":
+				result.Err = fmt.Errorf("preview unavailable")
+			default:
+				result.Data, result.Err = c.previewJPEG(ctx, urls[i], kind == largePreview)
+			}
+			for _, index := range indices {
+				out[index] = result
 			}
 		})
+		if retrying || ctx.Err() != nil {
+			break
+		}
+		retry := active[:0]
+		for _, ref := range active {
+			if errors.Is(out[positions[ref.UniqueID][0]].Err, errLinkRejected) {
+				retry = append(retry, ref)
+			}
+		}
+		active = retry
 	}
-	wg.Wait()
-	return result, nil
+	return out, nil
 }
 
 func (c *CloudClient) previewJPEG(ctx context.Context, url string, large bool) ([]byte, error) {

@@ -14,7 +14,7 @@ import (
 func TestLoginIncrementalGPS(t *testing.T) {
 	cfg := t.TempDir()
 	const base = "https://cloud.huawei.test"
-	generation, lists := 1, 0
+	generation, lists, checks := 1, 0, 0
 	data := map[string][]byte{"p1": []byte("no EXIF"), "p2": testdata.CameraFixture(), "v": append(make([]byte, 300000), []byte("©xyz+30.2590+120.1390/")...)}
 	var mu sync.Mutex
 	probes := map[string]int{}
@@ -22,6 +22,7 @@ func TestLoginIncrementalGPS(t *testing.T) {
 		send := func(v any) { json.NewEncoder(w).Encode(v) }
 		switch r.URL.Path {
 		case "/html/getHomeData":
+			checks++
 			fmt.Fprint(w, `{"code":0,"userId":"account1"}`)
 		case "/album/queryAlbumInfo":
 			fmt.Fprint(w, `{"code":0,"albumList":[{"albumId":"a","albumName":"test"}]}`)
@@ -81,7 +82,11 @@ func TestLoginIncrementalGPS(t *testing.T) {
 	})
 	client := &http.Client{Transport: handlerTransport{h: handler}}
 	login := func(wantCode int) string {
+		before := checks
 		out, stderr, code, err := runCLIWithHTTP(t, cfg, client, "auth", "login", "--base-url", base, "--cookie", "session=valid; CSRFToken=x", "--json")
+		if checks-before != 1 {
+			t.Fatalf("login and scan made %d session checks", checks-before)
+		}
 		if code != wantCode {
 			t.Fatalf("login code %d, %v %s", code, err, stderr)
 		}

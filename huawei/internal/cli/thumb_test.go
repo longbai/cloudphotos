@@ -258,11 +258,17 @@ func TestPreviewRejectedLinkStatus(t *testing.T) {
 			})}}
 			c := source.NewCloud(auth.Session{BaseURL: "https://cloud.huawei.test", Cookie: "session=ok"}, client)
 			defer c.Close()
-			res, err := c.Previews(t.Context(), []model.Resource{{SourceKey: c.Key(), Locator: "a|id", Size: 1}}, false)
-			if err != nil || links != 2 || preps != 1 || len(res) != 1 || res[0].Err == nil {
+			valid := model.Resource{SourceKey: c.Key(), Locator: "a|id", Size: 1}
+			stale := valid
+			stale.Size++
+			res, err := c.Previews(t.Context(), []model.Resource{stale, valid, valid}, false)
+			if err != nil || links != 2 || preps != 1 || len(res) != 3 || res[0].Err == nil || res[1].Err == nil || res[2].Err == nil {
 				t.Fatalf("links=%d preparations=%d err=%v", links, preps, err)
 			}
-			msg := res[0].Err.Error()
+			msg := res[1].Err.Error()
+			if !strings.Contains(res[0].Err.Error(), "changed") || res[2].Err.Error() != msg {
+				t.Fatal("duplicate preview results lost their version-specific errors")
+			}
 			if !strings.Contains(msg, fmt.Sprintf("HTTP %d", status)) || strings.Contains(msg, "secret") {
 				t.Error("missing HTTP status or exposed URL")
 			}

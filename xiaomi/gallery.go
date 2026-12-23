@@ -24,7 +24,7 @@ type gallery struct {
 	closeIdle     func()
 	albums        []model.Album
 	current, page int
-	resources     map[string]model.Resource
+	resources     source.Originals
 	albumIDs      map[string][]string
 	seenInAlbum   map[string]bool
 	pageStarts    map[string]bool
@@ -55,7 +55,7 @@ func (g *gallery) api(ctx context.Context, endpoint string, params url.Values, d
 		Code *int
 		Data json.RawMessage
 	}
-	if err := g.get(ctx, cloud+"/gallery/"+endpoint+"?"+params.Encode(), &res); err != nil {
+	if err := g.query(ctx, galleryURL+endpoint, params, &res); err != nil {
 		return err
 	}
 	if res.Code == nil {
@@ -266,10 +266,6 @@ func coordinate(value, ref, refs string) *float64 {
 	return &result
 }
 
-func (g *gallery) ListResources(_ context.Context, id string) ([]model.Resource, error) {
-	r, ok := g.resources[id]
-	if !ok {
-		return nil, source.ErrNotFound
-	}
-	return []model.Resource{r}, nil
+func (g *gallery) ListResources(ctx context.Context, id string) ([]model.Resource, error) {
+	return g.resources.ListResources(ctx, id)
 }

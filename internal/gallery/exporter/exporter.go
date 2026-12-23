@@ -128,74 +128,68 @@ func Run(ctx context.Context, cfg Config) (*Summary, error) {
 		RequireOriginal: cfg.RequireOriginal, SkipRoles: cfg.SkipRoles, Dest: cfg.Dest,
 	}
 
-	if cfg.DryRun {
-		var outputs []manifest.Output
-		failures := map[string]bool{}
-		if existed {
-			m, err := manifest.Open(cfg.Dest, false, true)
+	if !cfg.DryRun {
+		if fi, err := os.Stat(cfg.Dest); err == nil && !fi.IsDir() {
+			return nil, apperr.Usagef("%s is not a directory", cfg.Dest)
+		}
+		if err := os.MkdirAll(cfg.Dest, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	var outputs []manifest.Output
+	var failures map[string]bool
+	if existed || !cfg.DryRun {
+		m, err := manifest.Open(cfg.Dest, !cfg.DryRun, cfg.DryRun)
+		if err != nil {
+			return nil, err
+		}
+		defer m.Close()
+		r.man = m
+		if !cfg.DryRun {
+			lock, err := transfer.AcquireLock(filepath.Join(cfg.Dest, manifest.Dir))
 			if err != nil {
 				return nil, err
 			}
-			defer m.Close()
-			if err := checkBinding(m, cfg.SourceID); err != nil {
-				return nil, err
-			}
-			if outputs, err = m.Outputs(); err != nil {
-				return nil, err
-			}
-			if failures, err = m.UnresolvedFailures(); err != nil {
-				return nil, err
-			}
+			defer lock.Release()
 		}
-		r.plan = planner.Build(cfg.Assets, outputs, failures, popts)
-		r.dryRunReport()
-		r.sum.Plan = r.plan.Stats
-		return &r.sum, nil
-	}
-
-	if fi, err := os.Stat(cfg.Dest); err == nil && !fi.IsDir() {
-		return nil, apperr.Usagef("%s is not a directory", cfg.Dest)
-	}
-	if err := os.MkdirAll(cfg.Dest, 0o755); err != nil {
-		return nil, err
-	}
-	m, err := manifest.Open(cfg.Dest, true, false)
-	if err != nil {
-		return nil, err
-	}
-	defer m.Close()
-	r.man = m
-	lock, err := transfer.AcquireLock(filepath.Join(cfg.Dest, manifest.Dir))
-	if err != nil {
-		return nil, err
-	}
-	defer lock.Release()
-	if m.Meta("source_id") == "" {
-		if err := m.SetMeta("source_id", cfg.SourceID); err != nil {
+		if err := checkBinding(m, cfg.SourceID); err != nil {
 			return nil, err
 		}
-		_ = m.SetMeta("profile", cfg.Profile)
-		_ = m.SetMeta("schema_version", fmt.Sprint(model.SchemaVersion))
-	} else if err := checkBinding(m, cfg.SourceID); err != nil {
-		return nil, err
-	}
-	r.tmp = filepath.Join(cfg.Dest, manifest.Dir, "tmp")
-	if err := os.MkdirAll(r.tmp, 0o700); err != nil {
-		return nil, err
-	}
-	if err := r.recover(); err != nil {
-		return nil, err
-	}
-	outputs, err := m.Outputs()
-	if err != nil {
-		return nil, err
-	}
-	failures, err := m.UnresolvedFailures()
-	if err != nil {
-		return nil, err
+		if !cfg.DryRun {
+			if m.Meta("source_id") == "" {
+				if err := m.SetMeta("source_id", cfg.SourceID); err != nil {
+					return nil, err
+				}
+				_ = m.SetMeta("profile", cfg.Profile)
+				_ = m.SetMeta("schema_version", fmt.Sprint(model.SchemaVersion))
+			}
+			r.tmp = filepath.Join(cfg.Dest, manifest.Dir, "tmp")
+			if err := os.MkdirAll(r.tmp, 0o700); err != nil {
+				return nil, err
+			}
+			if err := r.recover(); err != nil {
+				return nil, err
+			}
+		}
+		outputs, err = m.Outputs()
+		if err != nil {
+			return nil, err
+		}
+		failures, err = m.UnresolvedFailures()
+		if err != nil {
+			return nil, err
+		}
 	}
 	r.plan = planner.Build(cfg.Assets, outputs, failures, popts)
+	if cfg.DryRun {
+		r.dryRunReport()
+	}
 	r.sum.Plan = r.plan.Stats
+	if cfg.DryRun {
+		return &r.sum, nil
+	}
+	m := r.man
+	var err error
 	if r.runID, err = m.BeginRun(mode, cfg.Profile, cfg.Renderer.Key()); err != nil {
 		return nil, err
 	}
@@ -212,14 +206,11 @@ func Run(ctx context.Context, cfg Config) (*Summary, error) {
 				break
 			}
 		}
-		if stop == nil && ap.Sidecar != nil {
-			r.execSidecar(ap)
-		}
-		if stop == nil && ap.SidecarXMP != nil {
-			r.execSidecarXMP(ap)
-		}
 		if stop != nil {
 			break
+		}
+		for _, sc := range ap.Sidecars {
+			r.execSidecar(ap, sc)
 		}
 		if !r.cfg.NoProgress && (i+1)%100 == 0 {
 			r.logf("export: %d/%d items processed", i+1, total)
@@ -389,6 +380,41 @@ func partName(it *planner.Item) string {
 	return hex.EncodeToString(h[:12]) + ".part"
 }
 
+// Both media and sidecars enter the ledger before the atomic file operation.
+func (r *runner) pending(it *planner.Item, role string, cur *manifest.Output, size int64, sha, tmp string) (*manifest.Output, error) {
+	row := manifest.Output{AssetID: it.Asset.ID, Role: role, Kind: it.Kind, RelPath: it.RelPath, PathKey: planner.PathKey(it.RelPath)}
+	if cur != nil {
+		row = *cur
+	}
+	row.Size, row.SHA256, row.TmpPath, row.TemplateKey = size, sha, tmp, r.cfg.Renderer.Key()
+	if it.Res != nil {
+		row.Version = it.Res.Version
+	}
+	if cur != nil {
+		return &row, r.man.MarkPending(r.runID, &row)
+	}
+	return &row, r.man.InsertPending(r.runID, &row)
+}
+
+func (r *runner) commit(it *planner.Item, row *manifest.Output, final string) error {
+	fi, err := os.Stat(final)
+	if err != nil {
+		return err
+	}
+	row.MtimeNs = fi.ModTime().UnixNano()
+	if err := r.man.Commit(row.ID, row.Size, row.SHA256, row.MtimeNs); err != nil {
+		return err
+	}
+	row.Status, row.TmpPath = manifest.StatusCommitted, ""
+	if old := it.Supersede; old != nil && old.ID != row.ID {
+		if err := r.man.Supersede(old.ID); err != nil && row.Kind == manifest.KindMedia {
+			return err
+		}
+	}
+	_ = r.man.ResolveFailures(row.AssetID, row.Role, row.Kind)
+	return nil
+}
+
 // write downloads (or reuses a prefetched temp file) and commits without overwriting.
 func (r *runner) write(ctx context.Context, it *planner.Item, pre *transfer.FetchResult) error {
 	res := it.Res
@@ -429,26 +455,12 @@ func (r *runner) write(ctx context.Context, it *planner.Item, pre *transfer.Fetc
 	}
 	_ = os.Chmod(tmp, 0o644)
 
-	var row manifest.Output
-	rewrite := it.Action == planner.ActRewrite && it.Existing != nil
-	if rewrite {
-		row = *it.Existing
-		row.Version, row.Size, row.SHA256, row.TmpPath = res.Version, fr.Size, fr.SHA256, tmp
-		row.TemplateKey = r.cfg.Renderer.Key()
-		err = r.man.MarkPending(r.runID, &row)
-	} else {
-		row = manifest.Output{
-			AssetID: it.Asset.ID, Role: role, Kind: manifest.KindMedia, RelPath: it.RelPath,
-			PathKey: planner.PathKey(it.RelPath), TemplateKey: r.cfg.Renderer.Key(),
-			Version: res.Version, Size: fr.Size, SHA256: fr.SHA256, TmpPath: tmp,
-		}
-		err = r.man.InsertPending(r.runID, &row)
-	}
+	row, err := r.pending(it, role, it.Existing, fr.Size, fr.SHA256, tmp)
 	if err != nil {
-		return err // manifest failure is fatal
+		return err
 	}
 	if err := transfer.CommitNoReplace(tmp, final); err != nil {
-		if !rewrite {
+		if it.Existing == nil {
 			_ = r.man.Delete(row.ID)
 		}
 		r.fail(it, role, errCode(err), err.Error())
@@ -461,21 +473,10 @@ func (r *runner) write(ctx context.Context, it *planner.Item, pre *transfer.Fetc
 			r.logf("export: --touch-file skipped for %s (no reliable capture time)", it.RelPath)
 		}
 	}
-	fi, err := os.Stat(final)
-	if err != nil {
+	if err := r.commit(it, row, final); err != nil {
 		return err
 	}
-	if err := r.man.Commit(row.ID, fr.Size, fr.SHA256, fi.ModTime().UnixNano()); err != nil {
-		return err
-	}
-	row.Status, row.MtimeNs, row.TmpPath = manifest.StatusCommitted, fi.ModTime().UnixNano(), ""
-	if it.Supersede != nil && it.Supersede.ID != row.ID {
-		if err := r.man.Supersede(it.Supersede.ID); err != nil {
-			return err
-		}
-	}
-	_ = r.man.ResolveFailures(it.Asset.ID, role, manifest.KindMedia)
-	r.plan.Current[planner.CurKey(it.Asset.ID, role, manifest.KindMedia)] = &row
+	r.plan.Current[manifest.OutputKey(it.Asset.ID, role, manifest.KindMedia)] = row
 	r.sum.Written++
 	r.sum.Bytes += fr.Size
 	r.report(ReportRow{AssetID: it.Asset.ID, Role: role, Kind: manifest.KindMedia, Path: it.RelPath, Action: "written",
@@ -532,7 +533,7 @@ func (r *runner) check(ctx context.Context, it *planner.Item) error {
 func (r *runner) components(ap *planner.AssetPlan) []planner.SidecarComponent {
 	var out []planner.SidecarComponent
 	for _, it := range ap.Media {
-		cur := r.plan.Current[planner.CurKey(ap.Asset.ID, it.Res.Role, manifest.KindMedia)]
+		cur := r.plan.Current[manifest.OutputKey(ap.Asset.ID, it.Res.Role, manifest.KindMedia)]
 		if cur == nil || cur.Status != manifest.StatusCommitted {
 			continue
 		}
@@ -572,19 +573,15 @@ func parseAssetTime(a *model.Asset) (time.Time, bool) {
 	return t, true
 }
 
-func (r *runner) execSidecar(ap *planner.AssetPlan) {
-	r.execSidecarItem(ap, ap.Sidecar, planner.SidecarRole, func(comps []planner.SidecarComponent) []byte {
-		return planner.SidecarJSON(ap.Asset, r.cfg.SourceID, r.albumName, comps)
-	})
-}
-
-func (r *runner) execSidecarXMP(ap *planner.AssetPlan) {
-	r.execSidecarItem(ap, ap.SidecarXMP, planner.SidecarXMPRole, func(_ []planner.SidecarComponent) []byte {
+func (r *runner) renderSidecar(ap *planner.AssetPlan, role string, comps []planner.SidecarComponent) []byte {
+	if role == planner.SidecarXMPRole {
 		return planner.SidecarXMP(ap.Asset, r.albumName)
-	})
+	}
+	return planner.SidecarJSON(ap.Asset, r.cfg.SourceID, r.albumName, comps)
 }
 
-func (r *runner) execSidecarItem(ap *planner.AssetPlan, sc *planner.Item, role string, render func([]planner.SidecarComponent) []byte) {
+func (r *runner) execSidecar(ap *planner.AssetPlan, sidecar *planner.Sidecar) {
+	sc, role := &sidecar.Item, sidecar.Role
 	if sc.Action == planner.ActSkip {
 		r.skip(sc, role)
 		return
@@ -595,7 +592,7 @@ func (r *runner) execSidecarItem(ap *planner.AssetPlan, sc *planner.Item, role s
 		r.skip(sc, role)
 		return
 	}
-	data := render(comps)
+	data := r.renderSidecar(ap, role, comps)
 	sha := digest(data)
 	size := int64(len(data))
 
@@ -636,18 +633,7 @@ func (r *runner) execSidecarItem(ap *planner.AssetPlan, sc *planner.Item, role s
 		r.fail(sc, role, "unsafe_path", err.Error())
 		return
 	}
-	var row manifest.Output
-	if cur != nil {
-		row = *cur
-		row.Size, row.SHA256, row.TemplateKey = size, sha, r.cfg.Renderer.Key()
-		err = r.man.MarkPending(r.runID, &row)
-	} else {
-		row = manifest.Output{
-			AssetID: ap.Asset.ID, Role: role, Kind: manifest.KindSidecar, RelPath: sc.RelPath,
-			PathKey: planner.PathKey(sc.RelPath), TemplateKey: r.cfg.Renderer.Key(), Size: size, SHA256: sha,
-		}
-		err = r.man.InsertPending(r.runID, &row)
-	}
+	row, err := r.pending(sc, role, cur, size, sha, "")
 	if err != nil {
 		r.fail(sc, role, "manifest_error", err.Error())
 		return
@@ -659,18 +645,10 @@ func (r *runner) execSidecarItem(ap *planner.AssetPlan, sc *planner.Item, role s
 		r.fail(sc, role, errCode(err), err.Error())
 		return
 	}
-	fi, err := os.Stat(final)
-	if err == nil {
-		err = r.man.Commit(row.ID, size, sha, fi.ModTime().UnixNano())
-	}
-	if err != nil {
+	if err := r.commit(sc, row, final); err != nil {
 		r.fail(sc, role, "manifest_error", err.Error())
 		return
 	}
-	if sc.Supersede != nil && sc.Supersede.ID != row.ID {
-		_ = r.man.Supersede(sc.Supersede.ID)
-	}
-	_ = r.man.ResolveFailures(ap.Asset.ID, role, manifest.KindSidecar)
 	r.sum.SidecarsWritten++
 	r.report(ReportRow{AssetID: ap.Asset.ID, Role: role, Kind: manifest.KindSidecar, Path: sc.RelPath,
 		Action: "sidecar_updated", Reason: sc.Reason, Bytes: &size, SHA256: sp(sha)})
@@ -699,10 +677,8 @@ func (r *runner) dryRunReport() {
 			}
 			r.report(row)
 		}
-		reportSidecar := func(sc *planner.Item, role string, render func() []byte) {
-			if sc == nil {
-				return
-			}
+		for _, sc := range ap.Sidecars {
+			role := sc.Role
 			row := ReportRow{AssetID: ap.Asset.ID, Role: role, Kind: manifest.KindSidecar, Path: sc.RelPath, Reason: sc.Reason}
 			write := false
 			switch {
@@ -710,7 +686,7 @@ func (r *runner) dryRunReport() {
 			case active || sc.Existing == nil:
 				write = true
 			default:
-				data := render()
+				data := r.renderSidecar(ap, role, r.components(ap))
 				_, dsha, err := transfer.HashFile(filepath.Join(r.cfg.Dest, filepath.FromSlash(sc.Existing.RelPath)))
 				write = err != nil || dsha != digest(data)
 			}
@@ -722,12 +698,7 @@ func (r *runner) dryRunReport() {
 			}
 			r.report(row)
 		}
-		reportSidecar(ap.Sidecar, planner.SidecarRole, func() []byte {
-			return planner.SidecarJSON(ap.Asset, r.cfg.SourceID, r.albumName, r.components(ap))
-		})
-		reportSidecar(ap.SidecarXMP, planner.SidecarXMPRole, func() []byte {
-			return planner.SidecarXMP(ap.Asset, r.albumName)
-		})
+
 	}
 	r.plan.Stats.Sidecars = sidecars
 }
