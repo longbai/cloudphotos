@@ -21,7 +21,7 @@ status=0
 record "macOS $(sw_vers -productVersion) / $(uname -m)"
 record "Report excludes album names, file paths, media and UUIDs."
 # Only display errors locally. Never store paths or raw preflight JSON.
-result=$("$cli" apple preflight --photokit "$@") || status=1
+result=$("$cli" apple2 preflight --photokit "$@") || status=1
 field() { printf '%s' "$result" | /usr/bin/plutil -extract "$1" raw -o - - 2>/dev/null || printf 'unknown'; }
 active=$(field active)
 readable=$(field database_readable)
@@ -30,7 +30,7 @@ record "active=$active database_readable=$readable photokit_ready=$native"
 check() {
   local title=$1
   shift
-  if "$cli" apple "$@" >/dev/null; then
+  if "$cli" apple2 "$@" >/dev/null; then
     record "$title OK"
   else
     record "$title FAILED"
