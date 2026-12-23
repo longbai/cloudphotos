@@ -101,7 +101,9 @@ cloudphotos "$V" export "$DEST" --id "$ID" --original-only --dry-run --json
 | `thumb`（别名 `some`、`thumbnail`） | `total`、`offset`、`count`、`failed`、`items[].id/path/cached/error` |
 | `export DEST` | `dest`、`summary.plan`、`summary.written/skipped/failed`，Apple2 另有 `summary.missing` |
 
-缩略图优先复用缓存。`--local-only` 禁止联网补图。原件保持原格式，`--original-only` 跳过编辑版、实况配对视频和 RAW 附件。转换请在导出后用外部程序处理。以下导出命令按来源选择。
+缩略图优先复用缓存。`--local-only` 禁止联网补图。**iCloud 网页照片库（`apple`）的 `thumb` 和 `thumb --large` 都使用云端 JPEG 缩略图**，不会在本地缩放，也不会在缩略图缺失时下载原件。需要完整分辨率时，请用 `export` 导出原件。
+
+原件保持原格式，`--original-only` 跳过编辑版、实况配对视频和 RAW 附件。转换请在导出后用外部程序处理。以下导出命令按来源选择。
 
 ```sh
 cloudphotos apple export "$DEST" --id "$ID" --original-only --json
@@ -112,7 +114,8 @@ cloudphotos oppo export "$DEST" --id "$ID" --original-only --json
 cloudphotos "$V" verify "$DEST" --json
 ```
 
-- Apple（iCloud 网页）为纯 Go 跨平台实现，支持 macOS、Linux 与 Windows。运行 `cloudphotos apple auth login --apple-id you@example.com --password-stdin` 登录（支持 6 位双重认证码及 `--china` 切换到中国区 `icloud.com.cn`），需在 iCloud 设置中开启「通过网页访问 iCloud 数据」且未被高级数据保护禁用网页访问。详见[iCloud 网页照片库](apple/README.md)。
+- Apple（iCloud 网页）支持 macOS、Linux 与 Windows。先在 iCloud 设置中开启「通过网页访问 iCloud 数据」，再运行 `cloudphotos apple auth login`。中国大陆账号可加 `--china`。需要双重认证时，在受信任设备上允许登录，再在终端输入六位验证码。收不到通知时，可在验证码提示处输入 `sms` 请求短信。后续查询复用已保存的会话。详见[iCloud 网页照片库](apple/README.md)。
+- Apple 登录后默认建立索引。使用 `--skip-scan` 只登录，首次查询前需运行 `cloudphotos apple scan`。扫描时按需读取原件中的 EXIF，将相机、镜头、ISO、光圈、曝光时间、焦距、拍摄时间和 GPS 等信息分列写入默认配置的 `~/.cloudphotos/apple/catalog.sqlite` 的 `assets` 表。缺失字段留空。用 `cloudphotos apple query --only-photos --details --json` 查看。
 - Apple2（仅 macOS）用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。详见[macOS 原生 Apple 照片](apple2/README.md)。
 - 小米用 `cloudphotos xiaomi auth login` 在终端显示二维码，用小米手机扫码确认后自动建立索引。详见[小米云相册](xiaomi/README.md)。
 - 百度用 `cloudphotos baidu auth login` 直接在终端显示官网二维码，无需浏览器。用百度网盘 App 扫码确认。只读取网盘根目录下各设备的 `来自: 设备名/DCIM/Camera` 相册，也支持全角冒号。
