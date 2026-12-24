@@ -24,7 +24,7 @@ cloudphotos oppo verify "$DEST" --json
 
 ## Camera and Lens EXIF
 
-Each file version's metadata is read once; absent GPS, camera, or lens tags remain `NULL` without triggering re-reads. Inspect `with_camera`, `with_lens`, and `metadata_pending` via `cloudphotos oppo info --json`, or per-item details via `cloudphotos oppo query --only-photos --details --json`:
+Metadata is indexed once per asset ID in each profile. Absent GPS, camera, or lens tags remain `NULL` without triggering re-reads. Inspect `with_camera`, `with_lens`, and `metadata_pending` via `cloudphotos oppo info --json`, or per-item details via `cloudphotos oppo query --only-photos --details --json`:
 
 ```sql
 SELECT name, camera_model, lens_model, focal_length_mm, focal_length_35mm,
