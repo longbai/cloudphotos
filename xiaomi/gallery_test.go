@@ -46,8 +46,8 @@ func TestAlbumPages(t *testing.T) {
 		if a.AlbumIDs[0] != id[:4] || a.Type != model.TypePhoto || a.TakenLocal != "2025-01-02T03:04:05" || a.Latitude == nil || *a.Latitude != -1.5 || a.Longitude == nil || *a.Longitude != 2 {
 			t.Fatal("incorrect photo metadata")
 		}
-		rs, err := g.ListResources(ctx, id)
-		if err != nil || len(rs) != 1 || rs[0].Version != "revision" {
+		rs := a.Resources
+		if len(rs) != 1 || rs[0].Version != "revision" {
 			t.Fatal("missing original")
 		}
 		cursor = next

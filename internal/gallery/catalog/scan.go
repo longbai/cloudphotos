@@ -98,9 +98,9 @@ func (c *Catalog) Scan(ctx context.Context, src source.Source, digest bool, prog
 				}
 			}
 			if isCloud {
-				p, hit := previous[metadataKey(&assets[i])]
+				p, hit := previous[assets[i].ID]
 				assets[i].GPSFromListing = source.ValidGPS(assets[i].Latitude, assets[i].Longitude)
-				// Once a file version's metadata is recorded, reuse it without re-probing.
+				// Album membership and resource locators can change without changing the asset ID.
 				assets[i].MetadataPending = !hit && (assets[i].Type == model.TypePhoto || !assets[i].GPSFromListing)
 				applyMetadata(&assets[i], p)
 			} else {

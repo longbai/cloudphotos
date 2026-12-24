@@ -34,7 +34,7 @@ const (
 // Asset is one logical library item (photo, video, live photo...).
 type Asset struct {
 	EXIF            *EXIF
-	MetadataPending bool // No completed read for this version. Empty tags are a completed result.
+	MetadataPending bool // No completed read for this asset ID. Empty tags are a completed result.
 	ID              string
 	Name            string // original file name of the primary resource
 	Type            string

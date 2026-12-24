@@ -27,9 +27,6 @@ type Browser struct {
 	account string
 }
 
-func openAt(ctx context.Context, dir string, interactive bool, url string) (*Browser, error) {
-	return start(ctx, dir, interactive, url, nil)
-}
 func start(ctx context.Context, dir string, interactive bool, url string, qr *qrLogin) (*Browser, error) {
 	profile := filepath.Join(dir, "oppo-browser")
 	if !interactive {

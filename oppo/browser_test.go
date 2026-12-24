@@ -42,7 +42,7 @@ func TestChromeLoginBridge(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	b, err := openAt(ctx, dir, false, server.URL+"/module.html")
+	b, err := start(ctx, dir, false, server.URL+"/module.html", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

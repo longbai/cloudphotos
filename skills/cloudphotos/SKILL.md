@@ -59,6 +59,9 @@ cloudphotos query --providers huawei,oppo --from 2025-05-01 --before 2025-06-01 
   Keep each `items[].id` with its provider and profile. Multi-provider JSON
   is grouped by provider. Limits apply per library. Exit 4 can include partial
   results. Identify unavailable sources and report refresh warnings.
+- Within a provider and account, indexed assets are matched by ID across
+  album moves and renames. After a successful metadata read, missing optional
+  fields do not trigger another read for the same ID.
 - Reuse saved sessions. Reads refresh automatically. Stop on account mismatch.
   Keep `--profile`, `--config-dir`, or the native `--library` consistent.
   For cache-only previews use `thumb --local-only` without an online query.

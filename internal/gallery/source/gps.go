@@ -31,9 +31,6 @@ func VideoGPS(data []byte) (*float64, *float64) {
 	return VideoLoci(data)
 }
 
-func imageGPS(data []byte) (*float64, *float64) {
-	return imageInfo(data, nil)
-}
 func imageInfo(data []byte, info *model.EXIF) (*float64, *float64) {
 	// EXIF items in HEIF may contain a TIFF header without the JPEG APP1 prefix.
 	for _, magic := range [][]byte{[]byte("II*\x00"), []byte("MM\x00*")} {
