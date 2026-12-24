@@ -41,8 +41,10 @@ func Run(args []string, out, log io.Writer) error {
 		case "theme":
 			return theme(args[1:], out)
 		case "install", "uninstall", "run", "repl":
+			fmt.Fprintln(log, "Deprecated: use a separate Python environment for scripts and packages.")
 			return python(args, out, log)
 		case "update":
+			fmt.Fprintln(log, "Deprecated: update cloudphotos through its original installation method.")
 			return upgrade(args[1:], out, log)
 		case "snap", "grep", "debug-dump":
 			return diagnostic(args, out)
@@ -166,8 +168,6 @@ func Run(args []string, out, log io.Writer) error {
 Usage: cloudphotos apple2 [options] COMMAND [options]
 
   theme                    Configure the terminal
-  update [--check]           Install or check the latest Go release
-  install | uninstall | run | repl   Optional Python venv
   snap DEST | diff A B | grep REGEX | debug-dump   Database tools
   list                     List libraries under ~/Pictures
   dump                     Query all matching metadata as CSV or JSON
