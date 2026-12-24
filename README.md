@@ -1,8 +1,8 @@
 # cloudphotos
 
-**一个给 AI Agent 用的云相册 Skill。** 直接告诉 Agent 你想找哪天、几点、在哪里拍的照片或视频。它可以帮你从多个图库里选片，整理成本地相册，再把相册做成视频。
+**一个给 AI Agent 用的云相册 Skill。** 直接告诉 Agent 你想找哪天、几点、在哪里拍的照片或视频。它可以帮你从 iCloud 照片、华为云相册、小米云相册、OPPO 云相册和百度网盘相机备份中选片，整理成本地相册，再把相册做成视频。
 
-> 帮我找出去年国庆假期在杭州拍的照片，从 iCloud 和华为云图库各挑 5 张，按时间排好，做一本能在电脑上打开的相册。
+> 帮我找出去年国庆假期在杭州拍的照片，从 iCloud 照片和华为云相册各挑 5 张，按时间排好，做一本能在电脑上打开的相册。
 
 [安装 Skill](#安装-skill) · [连接图库](#连接图库) · [试试这些说法](#试试这些说法) · [查看 Skill 源码](skills/cloudphotos/)
 
@@ -20,14 +20,13 @@
 
 告诉 Agent 你要用哪个图库。只需连接想用的平台，已有的登录会话会自动复用。
 
-> 帮我连接华为云图库。登录成功后，先告诉我有多少张照片和多少段视频。
+> 帮我连接华为云相册。登录成功后，先告诉我有多少张照片和多少段视频。
 
 | 图库 | 首次使用时你需要做什么 |
 | --- | --- |
-| [iCloud 照片](apple/README.md) | 开启「通过网页访问 iCloud 数据」，按提示登录并完成双重认证。中国大陆账号请提前告诉 Agent |
-| [Mac 上的「照片」](apple2/README.md) | 在 macOS 中按提示为运行 Agent 的应用授予图库访问权限 |
-| [百度网盘](baidu/README.md) | 用百度网盘 App 扫码。支持网盘根目录下各设备备份的 `DCIM/Camera` 相机相册 |
-| [华为云图库](huawei/README.md) | 用华为手机扫描登录二维码并确认 |
+| iCloud 照片 | 选择一种方式即可。[网页访问](apple/README.md)需开启「通过网页访问 iCloud 数据」并完成双重认证，中国大陆账号请提前告诉 Agent。使用 [macOS PhotoKit](apple2/README.md) 时，在 Mac 上开启 iCloud 照片同步，并授权 Agent 访问照片 |
+| [百度网盘相机备份](baidu/README.md) | 用百度网盘 App 扫码。支持网盘根目录下各设备备份的 `DCIM/Camera` 相机相册 |
+| [华为云相册](huawei/README.md) | 用华为手机扫描登录二维码并确认 |
 | [OPPO 云相册](oppo/README.md) | 在 macOS 或 Linux 上用 OPPO 手机扫码，再到弹出的 Chrome 窗口完成相册授权 |
 | [小米云相册](xiaomi/README.md) | 用小米手机扫描登录二维码并确认 |
 
@@ -39,7 +38,7 @@
 
 **1. 按时间和地点找照片**
 
-> 在华为云图库里找出 2025 年 5 月在北京拍的照片，只看每天傍晚 6 点到 8 点的。先给我看缩略图。
+> 在华为云相册里找出 2025 年 5 月在北京拍的照片，只看每天傍晚 6 点到 8 点的。先给我看缩略图。
 
 **2. 选片并生成相册**
 
@@ -55,9 +54,9 @@ Skill 负责搜索、预览和导出。Agent 用导出的文件制作本地相�
 
 | 任务 | 发给 Agent 的话 |
 | --- | --- |
-| 跨图库统计 | 去年我在上海拍了多少张照片？分别统计 iCloud、小米和 OPPO，只告诉我数量。 |
+| 跨图库统计 | 去年我在上海拍了多少张照片？分别统计 iCloud 照片、小米云相册和 OPPO 云相册，只告诉我数量。 |
 | 查找视频 | 在百度网盘相机备份里找出 2025 年春节期间拍的视频，按拍摄日期列出来。 |
-| 导出原件 | 把华为云图库里「毕业旅行」相册的照片原件导出到本地，完成后检查有没有遗漏。 |
+| 导出原件 | 把华为云相册里「毕业旅行」相册的照片原件导出到本地，完成后检查有没有遗漏。 |
 | 验证备份 | 离线检查上次导出的备份，告诉我哪些文件缺失或损坏。 |
 
 ## 我的照片会被修改吗？
@@ -76,7 +75,7 @@ Skill 负责搜索、预览和导出。Agent 用导出的文件制作本地相�
 
 [Skill 入口](skills/cloudphotos/SKILL.md) 和 [启动脚本](skills/cloudphotos/scripts/) 一起分发。启动脚本依次检查 `CLOUDPHOTOS_BIN`、`PATH` 和 `~/.cloudphotos/bin/<系统>-<架构>/`。自动下载时用同一发布版的 `SHA256SUMS` 校验文件。macOS 版同时安装 PhotoKit 辅助程序。需要独立运行 CLI 时，可从 [Releases](https://github.com/longbai/cloudphotos/releases/latest) 下载。
 
-在仓库根目录测试 Skill 启动脚本时，macOS 和 Linux 使用 `sh skills/cloudphotos/scripts/run version`，Windows PowerShell 使用 `.\skills\cloudphotos\scripts\run.ps1 version`。
+在仓库根目录测试 Skill 启动脚本时，macOS 和 Linux 使用 `sh skills/cloudphotos/scripts/run.sh version`，Windows PowerShell 使用 `.\skills\cloudphotos\scripts\run.ps1 version`。
 
 ### 从源码构建与验证
 
@@ -111,7 +110,7 @@ cloudphotos huawei query --from 2025-05-01 --before 2025-06-01 --place 北京 --
 
 时间和地点可以单独使用，也可以组合。跨库查询支持日期和地点，按每天的时段筛选时请分别查询各图库。
 
-Apple2（仅 macOS）读取系统 Photos 图库和原生地点索引。Apple（iCloud 网页）、百度、华为、OPPO 和小米各自读取 `~/.cloudphotos/<厂商>/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
+访问 iCloud 照片时，`apple2` 读取 macOS 已同步的图库索引和地点信息，按需通过 PhotoKit 获取预览和原件。`apple`（iCloud 网页）、百度网盘相机备份、华为云相册、OPPO 云相册和小米云相册各自读取 `~/.cloudphotos/<厂商>/catalog.sqlite`。只有地名数据共用 `~/.cloudphotos/addresses.sqlite`。厂商之间没有跨库关联。
 
 ```sh
 cloudphotos oppo query --address 北京 --only-photos --count --json
@@ -120,7 +119,7 @@ cloudphotos query --providers apple,baidu,huawei,oppo,xiaomi --address 北京 --
 
 `--address` 精确匹配地点或国家，`--place` 匹配地名子串。并发命令只读取所选厂商的默认图库，结果按厂商分组，`--limit` 对每家分别生效。某个图库不可用时，其他结果仍会返回，错误写入标准错误，退出码为 4。
 
-百度、华为、OPPO 和小米共用下载和校验逻辑。支持离线来源的厂商使用 `cloudphotos-index.json` 描述本地文件，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
+百度网盘相机备份、华为云相册、OPPO 云相册和小米云相册共用下载和校验逻辑。支持离线来源的厂商使用 `cloudphotos-index.json` 描述本地文件，导出清单位于 `DEST/.cloudphotos/manifest.sqlite`。分厂商选择导出目录，旧版清单不会自动迁移。
 
 </details>
 
@@ -141,7 +140,7 @@ cloudphotos "$V" thumb --large --id "$ID" --json
 cloudphotos "$V" export "$DEST" --id "$ID" --original-only --dry-run --json
 ```
 
-`ID` 来自该厂商查询返回的 `items[].id`，`DEST` 为独立的本地导出目录。常用参数包括可重复的 `--id` 或 `--uuid`、`--uuid-from-file`、`--album`、`--place`、`--only-photos`、`--only-movies`、`--favorite`、`--newest-first` 和 `--limit`。日期含 `--from` 当天，不含 `--before` 当天。`uuid` 每行打印一个匹配 ID，Apple2（macOS 原生）当前选中项用 `uuid --selected`。
+`ID` 来自该厂商查询返回的 `items[].id`，`DEST` 为独立的本地导出目录。常用参数包括可重复的 `--id` 或 `--uuid`、`--uuid-from-file`、`--album`、`--place`、`--only-photos`、`--only-movies`、`--favorite`、`--newest-first` 和 `--limit`。日期含 `--from` 当天，不含 `--before` 当天。`uuid` 每行打印一个匹配 ID，通过 `apple2` 读取当前选中项用 `uuid --selected`。
 
 | 操作 | 共同 JSON 字段 |
 | --- | --- |
@@ -149,7 +148,7 @@ cloudphotos "$V" export "$DEST" --id "$ID" --original-only --dry-run --json
 | `list`、`albums`、`places`、`keywords`、`persons`、`labels` | `count`、`items`，列表内容随来源而异 |
 | `query` | `count`、`items[].id/name/type/taken_local`，`--count` 只统计 |
 | `thumb`（别名 `some`、`thumbnail`） | `total`、`offset`、`count`、`failed`、`items[].id/path/cached/error` |
-| `export DEST` | `dest`、`summary.plan`、`summary.written/skipped/failed`，Apple2 另有 `summary.missing` |
+| `export DEST` | `dest`、`summary.plan`、`summary.written/skipped/failed`，`apple2` 另有 `summary.missing` |
 
 缩略图优先复用缓存。`--local-only` 禁止联网补图。**iCloud 网页照片库（`apple`）的 `thumb` 和 `thumb --large` 都使用云端 JPEG 缩略图**，不会在本地缩放，也不会在缩略图缺失时下载原件。需要完整分辨率时，请用 `export` 导出原件。
 
@@ -170,17 +169,17 @@ cloudphotos "$V" verify "$DEST" --json
 <details>
 <summary>各平台登录命令、权限和索引更新</summary>
 
-- Apple（iCloud 网页）支持 macOS、Linux 与 Windows。先在 iCloud 设置中开启「通过网页访问 iCloud 数据」，再运行 `cloudphotos apple auth login`。中国大陆账号可加 `--china`。需要双重认证时，在受信任设备上允许登录，再在终端输入六位验证码。收不到通知时，可在验证码提示处输入 `sms` 请求短信。后续查询复用已保存的会话。详见[iCloud 网页照片库](apple/README.md)。
-- Apple 登录后默认建立索引。使用 `--skip-scan` 只登录，首次查询前需运行 `cloudphotos apple scan`。扫描时按需读取原件中的 EXIF，将相机、镜头、ISO、光圈、曝光时间、焦距、拍摄时间和 GPS 等信息分列写入默认配置的 `~/.cloudphotos/apple/catalog.sqlite` 的 `assets` 表。缺失字段留空。用 `cloudphotos apple query --only-photos --details --json` 查看。
-- Apple2（仅 macOS）用 `--library` 指定本地图库。iCloud 原件补取和预览需要 macOS 的 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。详见[macOS 原生 Apple 照片](apple2/README.md)。
-- 小米用 `cloudphotos xiaomi auth login` 在终端显示二维码，用小米手机扫码确认后自动建立索引。详见[小米云相册](xiaomi/README.md)。
+- iCloud 照片网页版（`apple`）支持 macOS、Linux 与 Windows。先在 iCloud 设置中开启「通过网页访问 iCloud 数据」，再运行 `cloudphotos apple auth login`。中国大陆账号可加 `--china`。需要双重认证时，在受信任设备上允许登录，再在终端输入六位验证码。收不到通知时，可在验证码提示处输入 `sms` 请求短信。后续查询复用已保存的会话。详见[iCloud 网页照片库](apple/README.md)。
+- `apple` 登录后默认建立索引。使用 `--skip-scan` 只登录，首次查询前需运行 `cloudphotos apple scan`。扫描时按需读取原件中的 EXIF，将相机、镜头、ISO、光圈、曝光时间、焦距、拍摄时间和 GPS 等信息分列写入默认配置的 `~/.cloudphotos/apple/catalog.sqlite` 的 `assets` 表。缺失字段留空。用 `cloudphotos apple query --only-photos --details --json` 查看。
+- iCloud 照片的 macOS 访问方式（`apple2`）可用 `--library` 指定已同步的系统图库。按需获取云端原件和预览需要 PhotoKit 权限。普通构建按需调用 swiftc，macOS 发行包带预编译辅助程序。详见[通过 macOS PhotoKit 访问 iCloud 照片](apple2/README.md)。
+- 小米云相册用 `cloudphotos xiaomi auth login` 在终端显示二维码，用小米手机扫码确认后自动建立索引。详见[小米云相册](xiaomi/README.md)。
 - 百度用 `cloudphotos baidu auth login` 直接在终端显示官网二维码，无需浏览器。用百度网盘 App 扫码确认。只读取网盘根目录下各设备的 `来自: 设备名/DCIM/Camera` 相册，也支持全角冒号。
-- 华为首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
-- OPPO 仅在首次或重新登录时使用 macOS 或 Linux 上的独立 Chrome 配置。登录后的扫描、预览与下载全部使用 Go。运行 `cloudphotos oppo auth login`，用 OPPO 手机扫描终端二维码并确认，在专用 Chrome 窗口完成相册授权。窗口自动关闭后由 Go 扫描。
-- 百度、华为、OPPO 和小米会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。使用 `query --details --json` 查看。
+- 华为云相册首次使用可执行 `cloudphotos huawei auth login`。地名反查使用 [gps2city](gps2city/)。
+- OPPO 云相册仅在首次或重新登录时使用 macOS 或 Linux 上的独立 Chrome 配置。登录后的扫描、预览与下载全部使用 Go。运行 `cloudphotos oppo auth login`，用 OPPO 手机扫描终端二维码并确认，在专用 Chrome 窗口完成相册授权。窗口自动关闭后由 Go 扫描。
+- 百度网盘相机备份、华为云相册、OPPO 云相册和小米云相册会从原件读取 EXIF 和视频定位，保存地址、相机、镜头等信息。使用 `query --details --json` 查看。
 - 厂商缓存位于 `~/.cloudphotos/<厂商名>/`。
 
-查询、预览和导出前自动检查一次图库。华为先核对版本和数量，Apple（iCloud 网页）、百度、OPPO 和小米分页核对清单。新增和变更的文件会补读元数据，未完成的读取会重试。Apple2（仅 macOS）每次打开系统照片库，iCloud 更新进度由系统管理。无需手动同步。
+查询、预览和导出前自动检查一次图库。华为云相册先核对版本和数量，iCloud 照片网页版（`apple`）、百度网盘相机备份、OPPO 云相册和小米云相册分页核对清单。新增和变更的文件会补读元数据，未完成的读取会重试。`apple2` 每次读取 macOS 已同步的 iCloud 照片索引，同步进度由系统管理。无需手动同步。
 
 云端刷新失败时会在标准错误提示，并在有可用索引时继续读取。账号不匹配时停止。仅查看缓存用 `thumb --local-only`。离线目录和 ZIP 通过 `scan` 重新建索引。
 
@@ -220,6 +219,6 @@ cloudphotos "$V" --profile work query --address 北京 --only-photos --count
             └── cache/large/
 ```
 
-不同厂商下同名的配置彼此独立。系统照片库用 `--library` 指定路径，原件导出到命令指定的目标目录。
+不同厂商下同名的配置彼此独立。通过 `apple2` 访问 iCloud 照片时，可用 `--library` 指定路径，原件导出到命令指定的目标目录。
 
 </details>

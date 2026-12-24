@@ -1,6 +1,6 @@
 ---
 name: cloudphotos
-description: Search photos and videos by capture date, time of day, location, or album in iCloud Photos, macOS Photos, Baidu Netdisk, Huawei, OPPO, and Xiaomi. Use for direct cloudphotos commands, visual selection, original exports, backup verification, local photo albums, and videos made from selected albums.
+description: Search photos and videos by capture date, time of day, location, or album in iCloud Photos, Huawei Cloud Gallery, Xiaomi Cloud Gallery, OPPO Cloud Album, and Baidu Netdisk camera backups. Use for direct cloudphotos commands, visual selection, original exports, backup verification, local photo albums, and videos made from selected albums.
 ---
 
 # cloudphotos
@@ -21,7 +21,7 @@ The user only installs this skill. Resolve the launcher relative to this
 below, replace just the leading `cloudphotos` with the appropriate invocation.
 Pass the arguments separately and keep the user's working directory.
 
-- macOS and Linux: `sh "/absolute/path/to/cloudphotos/scripts/run" version`
+- macOS and Linux: `sh "/absolute/path/to/cloudphotos/scripts/run.sh" version`
 - Windows PowerShell: `& "C:\path\to\cloudphotos\scripts\run.ps1" version`
 
 Run the requested operation directly. A separate version check is unnecessary.
@@ -107,14 +107,16 @@ failed, and missing counts. Never substitute previews for unavailable originals.
 
 ## Access and sign-in
 
-When login is needed and authorized, run `cloudphotos PROVIDER auth login` in
+Use one access method per iCloud Photos library to avoid counting it twice.
+When web or QR login is needed and authorized, run `cloudphotos PROVIDER auth login` in
 a visible terminal. Let the user complete verification there. Keep passwords,
 codes, QR payloads, cookies, coordinates, and signed URLs out of logs and chat.
 
 - `apple` uses iCloud Photos Web. Enable web access, add `--china` for mainland
   China, and complete two-factor authentication on a trusted device. If login
   skipped indexing, use `cloudphotos apple scan`. Both preview sizes use the same JPEG.
-- `apple2` uses native macOS Photos. Check `cloudphotos apple2 preflight --photokit`
+- `apple2` accesses iCloud Photos on macOS. Queries read the system-synced
+  index. PhotoKit retrieves cloud previews and originals on demand. Check `cloudphotos apple2 preflight --photokit`
   for access problems. The host may need Full Disk Access, Photos permission,
   or Automation for selections. Restart the authorized host after changes.
 - `baidu` uses the Netdisk app to scan a terminal QR code. Only root
