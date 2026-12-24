@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -115,22 +116,19 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 			item.Error = "no current resource"
 			continue
 		}
-		version := r.SHA256
-		if version == "" {
-			version = r.Version
+		// Hash the account and ID only to make a filesystem-safe cache name.
+		identity := r.SourceKey + "\x00" + asset.ID
+		item.Path = previewPath(dir, identity)
+		if cachedJPEG(item.Path) {
+			item.Cached = true
+			continue
 		}
-		if version == "" {
-			version = fmt.Sprint("scan-", scan)
-		}
-		key := sha256.Sum256([]byte(r.SourceKey + "\x00" + asset.ID + "\x00" + version))
-		item.Path = filepath.Join(dir, fmt.Sprintf("%x.jpg", key))
-		if f, err := os.Open(item.Path); err == nil {
-			_, err = jpeg.Decode(f)
-			f.Close()
-			if err == nil {
-				item.Cached = true
-				continue
-			}
+		// Keep previews created before ID-based caching available offline.
+		version := cmp.Or(r.SHA256, r.Version, fmt.Sprint("scan-", scan))
+		legacy := previewPath(dir, identity+"\x00"+version)
+		if cachedJPEG(legacy) {
+			item.Path, item.Cached = legacy, true
+			continue
 		}
 		if localOnly {
 			item.Path = ""
@@ -177,4 +175,18 @@ func (a *App) previewPage(ctx context.Context, c *catalog.Catalog, b *catalog.Bi
 		}
 	}
 	return items, nil
+}
+
+func previewPath(dir, identity string) string {
+	return filepath.Join(dir, fmt.Sprintf("%x.jpg", sha256.Sum256([]byte(identity))))
+}
+
+func cachedJPEG(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, err = jpeg.Decode(f)
+	return err == nil
 }

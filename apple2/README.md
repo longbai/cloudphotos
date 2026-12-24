@@ -4,7 +4,7 @@ A Go CLI inspired by [OSXPhotos](https://github.com/RhetTbull/osxphotos) for que
 
 ## Quick Start
 
-Requires Go 1.27.5 or newer and shares the root `go.mod`. Build from the repository root and add the binary directory to `PATH`:
+On macOS, use the [release bundle](https://github.com/longbai/cloudphotos/releases/latest) or build with Go 1.27.5 or newer. For a source build, run these commands from the repository root.
 
 ```sh
 CGO_ENABLED=0 go build -o cloudphotos ./cmd/cloudphotos
@@ -23,26 +23,17 @@ By default, `cloudphotos apple2` selects the sole `.photoslibrary` bundle under 
 
 ## Platforms and Dependencies
 
-SQLite uses pure-Go `modernc.org/sqlite` and builds with `CGO_ENABLED=0` without external SQLite, Python, or C toolchains. Run `scripts/build.sh` to build cloudphotos for macOS, Linux, and Windows (`amd64` and `arm64`). Only the macOS builds include `apple2`.
+The `apple2` command is available only on macOS. For web access on macOS,
+Windows or Linux, use [cloudphotos apple](../apple/README.md). The web
+command cannot open a local Photos database.
 
-| Workflow | macOS | Windows / Linux |
-| --- | --- | --- |
-| Query, stats, search, snapshots, compare, local export, verify | Supported | Supported |
-| ExifTool metadata embedding on exported copies | Requires ExifTool | Requires ExifTool |
-| Photos.app selection, PhotoKit, iCloud download, Finder tags | Requires macOS permissions | Unavailable |
-| `install`, `uninstall`, `run`, `repl` | Optional Python 3 | Optional Python 3 |
-
-To inspect a library on another platform, copy the full `.photoslibrary` bundle preserving `database`, `originals`, and `resources`. Database-only copies support metadata queries without media export; external referenced files and undownloaded iCloud assets are not included automatically.
-
-```powershell
-$env:CGO_ENABLED = '0'
-go build -o cloudphotos.exe ./cmd/cloudphotos
-.\cloudphotos.exe apple info -l 'D:\Backup\Photos Library.photoslibrary'
-.\cloudphotos.exe apple export 'D:\Export' -l 'D:\Backup\Photos Library.photoslibrary' --dry-run
-```
+The Go SQLite reader supports `CGO_ENABLED=0`. PhotoKit, Photos selection and
+Finder integration need macOS permissions. Embedding metadata in exported
+copies requires ExifTool. To work with a copy, preserve the database, originals
+and resources. A standalone database only supports metadata queries.
 
 ```sh
-cloudphotos apple2 query --library '/mnt/photos/Photos Library.photoslibrary' --favorite --json
+cloudphotos apple2 query --library '/Volumes/Backup/Photos Library.photoslibrary' --favorite --json
 ```
 
 ## Public Go Packages
@@ -132,7 +123,14 @@ cloudphotos apple2 export "$DEST" --load-config favorite.json --dry-run
 
 ## CLI Utilities
 
-`cloudphotos completion bash|zsh|fish|powershell` emits shell completion scripts. `theme plain|dark|light` configures terminal help styling. `update --check` checks for newer Go module releases and `update --dry-run` previews upgrades.
+`cloudphotos completion bash|zsh|fish|powershell` emits shell completion scripts. `theme plain|dark|light` configures terminal help styling.
+
+The legacy Python commands (`install`, `uninstall`, `run`, `repl`) and the
+standalone `update` command are deprecated. Use a separate Python environment
+for scripts. Update packaged builds by replacing the CLI and PhotoKit bridge
+together from the same [release](https://github.com/longbai/cloudphotos/releases).
+The Go updater cannot replace a bundled executable. The `export --update`
+option still controls incremental exports.
 
 ## Querying and Comparing Libraries
 

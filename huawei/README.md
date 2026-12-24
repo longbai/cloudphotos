@@ -102,7 +102,7 @@ cloudphotos huawei --profile offline export ~/Pictures/HuaweiOffline --update
 
 ## Metadata Concurrency and Direct EXIF SQL
 
-`auth login` and `scan` default to 2 concurrent metadata workers (`1..12`, configurable via `HUAWEIPHOTOS_METADATA_WORKERS` or `--metadata-workers`). Once a file version is read without error, empty optional tags never trigger re-reads.
+`auth login` and `scan` default to 2 concurrent metadata workers (`1..12`, configurable via `HUAWEIPHOTOS_METADATA_WORKERS` or `--metadata-workers`). After a successful metadata read for an asset ID, empty optional tags never trigger re-reads.
 
 ```sh
 export HUAWEIPHOTOS_METADATA_WORKERS=2

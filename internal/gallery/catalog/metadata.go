@@ -15,23 +15,8 @@ import (
 )
 
 type mediaMetadata struct {
-	fromListing bool
-	lat, lon    *float64
-	exif        *model.EXIF
-}
-
-func metadataKey(a *model.Asset) string {
-	r := a.Primary()
-	if r == nil {
-		return ""
-	}
-	if r.SHA256 != "" {
-		return "sha256:" + r.SHA256
-	}
-	if r.Version != "" {
-		return "version:" + a.ID + "\x00" + r.Version
-	}
-	return ""
+	lat, lon *float64
+	exif     *model.EXIF
 }
 
 func applyMetadata(a *model.Asset, p mediaMetadata) {
@@ -107,9 +92,8 @@ func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, 
 	if snap == nil {
 		return res, apperr.Usagef("missing catalog snapshot")
 	}
-	// Group identical content before network work. Only this goroutine writes SQLite.
-	var pending [][]*model.Asset
-	groups := map[string]int{}
+	// The snapshot already has one row per asset ID. Read each pending asset independently.
+	var pending []*model.Asset
 	count := func(a *model.Asset) {
 		if source.ValidGPS(a.Latitude, a.Longitude) {
 			res.Located++
@@ -130,15 +114,7 @@ func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, 
 			count(a)
 			continue
 		}
-		key := metadataKey(a)
-		if j, ok := groups[key]; ok {
-			pending[j] = append(pending[j], a)
-			continue
-		}
-		if key != "" {
-			groups[key] = len(pending)
-		}
-		pending = append(pending, []*model.Asset{a})
+		pending = append(pending, a)
 	}
 	var first error
 	consecutive := 0
@@ -151,8 +127,8 @@ func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, 
 		}
 		batch := pending[start:min(start+metadataBatchSize, len(pending))]
 		rs := make([]model.Resource, len(batch))
-		for i, group := range batch {
-			rs[i] = *group[0].Primary()
+		for i, a := range batch {
+			rs[i] = *a.Primary()
 		}
 		readings := src.ReadMetadataBatch(ctx, rs, workers)
 		if len(readings) != len(batch) {
@@ -183,12 +159,11 @@ func (c *Catalog) IndexMetadata(ctx context.Context, src source.MetadataSource, 
 			}
 			consecutive = 0
 			res.Checked++
-			for _, a := range batch[i] {
-				applyMetadata(a, mediaMetadata{lat: x.Lat, lon: x.Lon, exif: x.EXIF})
-				count(a)
-				if err := c.saveReading(snap.Scan.ID, a, book); err != nil {
-					return res, err
-				}
+			a := batch[i]
+			applyMetadata(a, mediaMetadata{lat: x.Lat, lon: x.Lon, exif: x.EXIF})
+			count(a)
+			if err := c.saveReading(snap.Scan.ID, a, book); err != nil {
+				return res, err
 			}
 		}
 		if pause != nil {

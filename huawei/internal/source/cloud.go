@@ -24,10 +24,7 @@ import (
 )
 
 // CloudEndpoints holds the Huawei Mobile Cloud private web gallery API paths.
-// Defaults correspond to cloud.huawei.com's web gallery private API and may be
-// overridden in tests or when Huawei rotates web paths.
 type CloudEndpoints struct {
-	IDBaseURL   string
 	UserInfo    string
 	Stats       string
 	Details     string
@@ -96,9 +93,6 @@ func NewCloud(sess auth.Session, client *http.Client) *CloudClient {
 		key:       key,
 	}
 }
-
-// SetEndpoints overrides the private API paths (useful for testing or M0 adaptation).
-func (c *CloudClient) SetEndpoints(ep CloudEndpoints) { c.endpoints = ep }
 
 func (c *CloudClient) Key() string        { return c.key }
 func (c *CloudClient) Warnings() []string { return nil }
@@ -397,18 +391,4 @@ func (c *CloudClient) galleryAsset(f cloudFile) model.Asset {
 		Resources:   resources,
 		SourceKey:   c.key,
 	}
-}
-
-func (c *CloudClient) ListResources(ctx context.Context, assetID string) ([]model.Resource, error) {
-	c.galleryMu.Lock()
-	defer c.galleryMu.Unlock()
-	if c.listing == nil || c.listing.albums[assetID] == "" {
-		return nil, source.ErrNotFound
-	}
-	refs := []galleryRef{{AlbumID: c.listing.albums[assetID], UniqueID: assetID}}
-	files, err := c.details(ctx, refs)
-	if err != nil {
-		return nil, err
-	}
-	return c.galleryAsset(files[assetID]).Resources, nil
 }

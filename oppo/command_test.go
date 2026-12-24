@@ -48,7 +48,7 @@ func (f *fixtureWeb) List(_ context.Context, op, cursor, album string) (Page, er
 	}
 	if op == "photos" && f.changed {
 		if cursor == "" {
-			body = `{"items":[{"id":"a","file":"file-a","name":"A.jpg","media":1}],"next":"2","more":true}`
+			body = `{"items":[{"id":"a","file":"moved-a","name":"renamed.jpg","media":1}],"next":"2","more":true}`
 		} else {
 			body = `{"items":[{"id":"b","file":"file-b","name":"B.mp4","media":3,"date":"2025-01-02"},{"id":"c","file":"file-c","name":"C.jpg","media":1,"date":"2001-01-01","lat":31.86,"lon":117.28}],"more":false}`
 		}
@@ -145,6 +145,7 @@ func TestOPPOCloud(t *testing.T) {
 	if got := run(true, "query", "--count"); got != "3" || web.probes.Load() != before+1 {
 		t.Fatal("unchanged files were reread", got)
 	}
+	run(true, "thumb", "--id", "a", "--local-only")
 	web.key = "oppo-other"
 	run(false, "scan")
 	run(false, "thumb", "--id", "b")

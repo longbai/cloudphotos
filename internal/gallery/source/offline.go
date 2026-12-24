@@ -54,7 +54,6 @@ type offline struct {
 	caps     model.Capabilities
 	albums   []model.Album
 	assets   []model.Asset
-	byID     map[string]int
 	warnings []string
 }
 
@@ -106,17 +105,6 @@ func (o *offline) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 		return append([]model.Asset(nil), o.assets[start:]...), "", nil
 	}
 	return append([]model.Asset(nil), o.assets[start:end]...), strconv.Itoa(end), nil
-}
-
-func (o *offline) ListResources(ctx context.Context, assetID string) ([]model.Resource, error) {
-	if err := o.prepare(ctx); err != nil {
-		return nil, err
-	}
-	i, ok := o.byID[assetID]
-	if !ok {
-		return nil, ErrNotFound
-	}
-	return o.assets[i].Resources, nil
 }
 
 func (o *offline) OpenStream(ctx context.Context, res model.Resource, offset int64) (io.ReadCloser, error) {
@@ -298,14 +286,14 @@ func (o *offline) build(ctx context.Context) error {
 	}
 
 	sort.SliceStable(o.assets, func(i, j int) bool { return o.assets[i].ID < o.assets[j].ID })
-	o.byID = map[string]int{}
+	seen := map[string]bool{}
 	dedup := o.assets[:0]
 	for _, a := range o.assets {
-		if _, dup := o.byID[a.ID]; dup {
+		if seen[a.ID] {
 			o.warnings = append(o.warnings, fmt.Sprintf("duplicate asset id %s ignored", a.ID))
 			continue
 		}
-		o.byID[a.ID] = len(dedup)
+		seen[a.ID] = true
 		dedup = append(dedup, a)
 	}
 	o.assets = dedup

@@ -66,3 +66,7 @@ func TestVideoGPS(t *testing.T) {
 		}
 	}
 }
+
+func imageGPS(data []byte) (*float64, *float64) {
+	return imageInfo(data, nil)
+}

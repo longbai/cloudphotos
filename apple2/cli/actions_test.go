@@ -51,3 +51,26 @@ func TestReadOnlyCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestDeprecatedUtilities(t *testing.T) {
+	for _, name := range []string{"install", "uninstall", "run", "repl", "update"} {
+		if strings.Contains(" "+Commands+" ", " "+name+" ") {
+			t.Fatalf("deprecated command %s still in completion", name)
+		}
+		var out, log bytes.Buffer
+		if err := Run([]string{name, "--help"}, &out, &log); err != nil || out.Len() == 0 || !strings.Contains(log.String(), "Deprecated") {
+			t.Fatalf("%s: %v, %s", name, err, log.String())
+		}
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "cloudphotos")
+	if err := checkUpgradeTarget(exe); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cloudphotos-bridge"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if checkUpgradeTarget(exe) == nil {
+		t.Fatal("standalone updater could overwrite a release bundle")
+	}
+}
