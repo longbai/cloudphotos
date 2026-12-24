@@ -28,7 +28,7 @@ type Options struct {
 	Patterns, Extensions                                   []string
 	MatchTemplate                                          string
 	IDs, Albums, AlbumIDs, Names, SkipIDs                  []string
-	RequireID, CaseSensitive, IgnoreCase, NotMissing       bool
+	RequireID, CaseSensitive, IgnoreCase                   bool
 	FromTime, ToTime                                       string
 	InAlbum, NotInAlbum, NotEdited, NotLive, NotScreenshot bool
 	NoKeyword, NoTitle, NoDescription                      bool

@@ -22,9 +22,8 @@ type Source interface {
 	Key() string
 	Capabilities(ctx context.Context) (model.Capabilities, error)
 	ListAlbums(ctx context.Context) ([]model.Album, error)
-	// ListAssets returns one page of assets. An empty next cursor means the listing is complete.
+	// ListAssets returns a page of assets with their resources. An empty next cursor means the listing is complete.
 	ListAssets(ctx context.Context, cursor string) (assets []model.Asset, next string, err error)
-	ListResources(ctx context.Context, assetID string) ([]model.Resource, error)
 	cloud.Downloader
 	// Warnings returns non-fatal problems found while listing (skipped entries etc.).
 	Warnings() []string
@@ -159,19 +158,6 @@ func (m *multi) ListAssets(ctx context.Context, cursor string) ([]model.Asset, s
 		return out, strconv.Itoa(idx+1) + ":", nil
 	}
 	return out, "", nil
-}
-
-func (m *multi) ListResources(ctx context.Context, assetID string) ([]model.Resource, error) {
-	for _, s := range m.subs {
-		rs, err := s.ListResources(ctx, assetID)
-		if err == nil {
-			return rs, nil
-		}
-		if !errors.Is(err, ErrNotFound) {
-			return nil, err
-		}
-	}
-	return nil, ErrNotFound
 }
 
 func (m *multi) OpenStream(ctx context.Context, res model.Resource, offset int64) (io.ReadCloser, error) {

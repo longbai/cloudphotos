@@ -68,3 +68,7 @@ func TestHEIFMiddleExif(t *testing.T) {
 		t.Fatal("offline HEIC", err)
 	}
 }
+
+func readHEIFMeta(head []byte, size int64, fetch rangeReader) (string, string, *float64, *float64, error) {
+	return readHEIFInfo(head, size, fetch, nil)
+}

@@ -31,7 +31,6 @@ type gallery struct {
 	closeIdle   func()
 	closeMedia  func()
 	mu          sync.Mutex
-	resources   source.Originals
 	seenMarkers map[string]bool
 	seenInScan  map[string]bool
 }
@@ -313,8 +312,6 @@ func (g *gallery) ListAlbums(ctx context.Context) ([]model.Album, error) {
 func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset, string, error) {
 	g.mu.Lock()
 	if cursor == "" {
-		g.resources = make(map[string]model.Resource)
-
 		g.seenMarkers = make(map[string]bool)
 		g.seenInScan = make(map[string]bool)
 	}
@@ -394,7 +391,7 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 			Version:   version,
 			Locator:   rec.RecordName,
 		}
-		g.resources[rec.RecordName] = r
+
 		a := model.Asset{
 			ID:        rec.RecordName,
 			Name:      name,
@@ -425,10 +422,4 @@ func (g *gallery) ListAssets(ctx context.Context, cursor string) ([]model.Asset,
 		g.seenMarkers[next] = true
 	}
 	return out, next, nil
-}
-
-func (g *gallery) ListResources(ctx context.Context, id string) ([]model.Resource, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.resources.ListResources(ctx, id)
 }

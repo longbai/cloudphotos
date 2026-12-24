@@ -24,7 +24,7 @@ type gallery struct {
 	closeIdle     func()
 	albums        []model.Album
 	current, page int
-	resources     source.Originals
+	resources     map[string]model.Resource
 	albumIDs      map[string][]string
 	seenInAlbum   map[string]bool
 	pageStarts    map[string]bool
@@ -264,8 +264,4 @@ func coordinate(value, ref, refs string) *float64 {
 		result = -result
 	}
 	return &result
-}
-
-func (g *gallery) ListResources(ctx context.Context, id string) ([]model.Resource, error) {
-	return g.resources.ListResources(ctx, id)
 }

@@ -143,9 +143,6 @@ type rangeReader func(start, length int64) ([]byte, error)
 
 // HEIF Exif starts with a big-endian offset relative to the end of that
 // four-byte field. TIFF offsets are relative to the indicated TIFF header.
-func readHEIFMeta(head []byte, size int64, fetch rangeReader) (string, string, *float64, *float64, error) {
-	return readHEIFInfo(head, size, fetch, nil)
-}
 func readHEIFInfo(head []byte, size int64, fetch rangeReader, info *model.EXIF) (string, string, *float64, *float64, error) {
 	spans, err := heifExif(head, size)
 	if err != nil {

@@ -80,7 +80,6 @@ func (c *client) query(ctx context.Context, raw string, params url.Values, dst a
 
 type challenge struct {
 	LoginURL string
-	QR       string
 	LP       string
 	Timeout  int
 	Code     *int

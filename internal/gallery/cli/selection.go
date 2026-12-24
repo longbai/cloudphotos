@@ -35,7 +35,7 @@ func (a *App) selectionFlags(cmd *cobra.Command, o *filters.Options) {
 	f.StringVar(&o.ToTime, "to-time", "", "Local time of day, exclusive (HH:MM[:SS])")
 	f.BoolVar(&o.InAlbum, "in-album", false, "Require album membership")
 	f.BoolVar(&o.NotInAlbum, "not-in-album", false, "Only items in no albums")
-	f.BoolVar(&o.NotMissing, "not-missing", false, "Only items present in the snapshot (default)")
+	f.Bool("not-missing", false, "Only items present in the snapshot (default)")
 	f.BoolVar(&o.NotEdited, "not-edited", false, "Only items confirmed unedited")
 	f.BoolVar(&o.NotLive, "not-live", false, "Only items confirmed not live")
 	f.BoolVar(&o.NotScreenshot, "not-screenshot", false, "Exclude screenshots and unknown status")

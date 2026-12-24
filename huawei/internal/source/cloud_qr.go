@@ -60,9 +60,6 @@ const (
 )
 
 func (c *CloudClient) idBaseURL() string {
-	if c.endpoints.IDBaseURL != "" {
-		return strings.TrimRight(c.endpoints.IDBaseURL, "/")
-	}
 	// When BaseURL is overridden in tests (not cloud.huawei.com), reuse BaseURL.
 	if c.session.BaseURL != "" && c.session.BaseURL != auth.DefaultBaseURL {
 		return strings.TrimRight(c.session.BaseURL, "/")
@@ -76,7 +73,7 @@ var loginFrame = regexp.MustCompile(`https://id[0-9]+\.cloud\.huawei\.com/CAS/po
 func (c *CloudClient) qrPortal(ctx context.Context, client *http.Client) (string, string, error) {
 	base := c.idBaseURL()
 	fallback := base + "/CAS/portal/cloudIframeLogin.html"
-	if c.session.BaseURL != auth.DefaultBaseURL || c.endpoints.IDBaseURL != "" {
+	if c.session.BaseURL != auth.DefaultBaseURL {
 		return base, fallback, nil
 	}
 	req := cloud.Request{Client: client, Label: "Huawei Cloud login page", URL: c.session.BaseURL + "/"}
@@ -178,7 +175,7 @@ func (c *CloudClient) StartQRLogin(ctx context.Context) (*QRSession, error) {
 
 	var page qrPage
 	form := url.Values{"appID": {"com.huawei.hwidweb"}, "confirmFlag": {"1"}, "version": {huaweiQRVersion}, "reqClientType": {"700"}, "loginChannel": {"7000700"}, "appBrand": {"HUAWEI"}}
-	if c.session.BaseURL == auth.DefaultBaseURL && c.endpoints.IDBaseURL == "" {
+	if c.session.BaseURL == auth.DefaultBaseURL {
 		page, err = initQRPage(ctx, httpClient, idBase, referer)
 		if err != nil {
 			return nil, err
@@ -203,7 +200,7 @@ func (c *CloudClient) StartQRLogin(ctx context.Context) (*QRSession, error) {
 		PollInterval int             `json:"pollInterval"`
 		ExpiresIn    int             `json:"expiresIn"`
 	}
-	ep := cmp.Or(c.endpoints.QRStart, DefaultCloudEndpoints().QRStart)
+	ep := c.endpoints.QRStart
 	if err := qrPost(ctx, httpClient, idBase, referer, ep, form, &res); err != nil {
 		return nil, err
 	}
@@ -274,7 +271,7 @@ var qrStatuses = map[string]QRStatus{
 // and follows callbackURL to collect cloud.huawei.com session cookies.
 func (c *CloudClient) WaitQRLogin(ctx context.Context, qs *QRSession, onStatus func(QRStatus)) (cookieHeader, csrfToken string, err error) {
 	httpClient := c.withJar(qs.jar)
-	ep := cmp.Or(c.endpoints.QRPoll, DefaultCloudEndpoints().QRPoll)
+	ep := c.endpoints.QRPoll
 	last := QRStatus("")
 
 	for {
@@ -405,7 +402,7 @@ func (c *CloudClient) followQRCallback(ctx context.Context, client *http.Client,
 }
 
 func (c *CloudClient) exchangeQRCode(ctx context.Context, httpClient *http.Client, qs *QRSession, poll qrPollResult) (string, error) {
-	ep := cmp.Or(c.endpoints.QRExchange, DefaultCloudEndpoints().QRExchange)
+	ep := c.endpoints.QRExchange
 	loginAction := c.session.BaseURL + "/others/login.action"
 	lang := "zh-cn"
 	if frame, err := url.Parse(qs.referer); err == nil {
